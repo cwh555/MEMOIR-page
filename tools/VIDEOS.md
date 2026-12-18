@@ -69,6 +69,22 @@ Notes:
 - Check that each video is under about 10 MB; raise `--crf` (e.g. 28) or lower `--width` (panel width) if not.
 - The renderer writes one side-by-side video per clip (`static/videos/<id>.mp4`) with a keyframe every 1 s (`--gop`), so seeking never decodes more than a second of video. The bitrate is capped at 1.5 Mbit/s (`--maxrate`): with plain CRF the noisy SA-V clips (dancers at night, the calf) peaked at 3.9 and 4.1 Mbit/s and stuttered on slower connections. Add `size: [w, h]` to the clip's `clips.js` entry (the renderer prints the frame size).
 
+## Hero loop
+
+`static/videos/hero.mp4` is 14.0–19.5 s of `sav-030268.mp4` (the dancer returns at 16.2 s), cropped to the middle half
+of its height, and `static/images/hero-poster.jpg` is its frame at 3.6 s. With ffmpeg (e.g. the one in
+`imageio-ffmpeg`):
+
+```bash
+ffmpeg -ss 14.0 -i static/videos/sav-030268.mp4 -t 5.5 -an -vf "crop=1092:480:0:144" \
+  -c:v libx264 -profile:v high -pix_fmt yuv420p -crf 24 -maxrate 1.2M -bufsize 2.4M \
+  -g 24 -keyint_min 24 -sc_threshold 0 -movflags +faststart static/videos/hero.mp4
+ffmpeg -ss 3.6 -i static/videos/hero.mp4 -frames:v 1 -q:v 4 static/images/hero-poster.jpg
+```
+
+If you change the cut, update `BACK` (seconds into the loop at which the target returns) in the hero block of
+`static/js/main.js`.
+
 ## Where the clips come from
 
 Picked from the per-frame scores of the paper runs, computed against the ground truth before the data was removed:

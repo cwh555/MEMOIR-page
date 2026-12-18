@@ -7,14 +7,21 @@
 <meta name="description" content="MEMOIR stores a frozen SAM 3's own memory tokens as region nodes in a spatio-temporal graph, retrieves them only where recent memory fails, and keeps the graph within fixed budgets. Training-free. ICLR 2027.">
 <meta property="og:title" content="MEMOIR: Region-Level Graph Memory for Long-Term Video Object Segmentation">
 <meta property="og:description" content="Training-free region-level graph memory for SAM-style video object segmentation. ICLR 2027.">
-<meta property="og:image" content="static/images/teaser.jpg">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://cwh555.github.io/MEMOIR-page/">
+<!-- Link previews need absolute URLs. static/images/og.jpg: 1200x630, title over the hero frame. -->
+<meta property="og:image" content="https://cwh555.github.io/MEMOIR-page/static/images/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="SAM 3 and SAM 3 + MEMOIR side by side as the target returns after 8 seconds out of view">
 <meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://cwh555.github.io/MEMOIR-page/static/images/og.jpg">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23e07b39'/%3E%3Ccircle cx='10' cy='11' r='3.2' fill='%23fff'/%3E%3Ccircle cx='22' cy='11' r='3.2' fill='%23fff'/%3E%3Ccircle cx='16' cy='22' r='3.2' fill='%23fff'/%3E%3Cpath d='M10 11 22 11 16 22z' fill='none' stroke='%23fff' stroke-width='1.6'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Source+Sans+3:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Source+Serif+4:opsz,wght@8..60,600;8..60,700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="static/css/style.css?v=202612182249">
-<link rel="stylesheet" href="static/css/sgm.css?v=202612182157">
+<link rel="stylesheet" href="static/css/style.css?v=202612182309">
+<link rel="stylesheet" href="static/css/sgm.css?v=202612182309">
 </head>
 <body>
 
@@ -46,12 +53,24 @@
 <main>
 
 <section class="container">
-  <figure class="figure">
-    <img width="1893" height="531" src="static/images/teaser.jpg" alt="MEMOIR versus SAM 3 at target reappearance" loading="eager" data-zoom>
-    <figcaption><b>MEMOIR versus SAM 3 at target reappearance.</b> After an 8&nbsp;s absence, SAM&nbsp;3, which has no
-      long-term memory, retains only stale frames from the exit at 8.2–8.7&nbsp;s that show merely a shoe, and the
-      prediction fails (IoU&nbsp;=&nbsp;0.00). MEMOIR instead retrieves region-level evidence stored at 2.7–3.5&nbsp;s
-      from its graph memory and recovers the target upon its return (IoU&nbsp;=&nbsp;0.91).</figcaption>
+  <!-- Hero: a 5.5 s loop of the paper's Fig. 1 video at the target's return (cut from static/videos/sav-030268.mp4,
+       middle band, commands in tools/VIDEOS.md). The paper figure opens from the caption. -->
+  <figure class="figure hero-clip">
+    <div class="hero-vid" id="hero-vid">
+      <video width="1092" height="480" muted loop playsinline preload="auto" poster="static/images/hero-poster.jpg"
+        aria-label="SAM 3 and SAM 3 + MEMOIR side by side as the dancer returns after 8 seconds out of view">
+        <source src="static/videos/hero.mp4" type="video/mp4">
+      </video>
+      <span class="pane-tag sam3">SAM 3</span>
+      <span class="pane-tag memoir">SAM 3 + MEMOIR</span>
+      <span class="hero-state" aria-hidden="true"></span>
+    </div>
+    <figcaption><b>The target returns after 8&nbsp;s out of view.</b> SAM&nbsp;3 (left), which has no long-term memory,
+      retains only stale frames from the exit that show merely a shoe, and misses the returning dancer
+      (IoU&nbsp;=&nbsp;0.00). MEMOIR (right) retrieves region-level evidence stored 13&nbsp;s earlier from its graph memory
+      and recovers the target (IoU&nbsp;=&nbsp;0.91).
+      <button type="button" class="linkish" data-zoom-src="static/images/teaser.jpg"
+        data-zoom-cap="Fig. 1: MEMOIR versus SAM 3 at target reappearance">See the paper figure</button></figcaption>
   </figure>
   <div class="tldr">
     <span class="tag">TL;DR</span>
@@ -114,7 +133,7 @@
               <div class="stat muted"><span class="stat-v">62<small>GB</small></span><span class="stat-l">same graph, no budget</span></div>
             </div>
             <p class="note">Retrieval cost depends on the node budget, not on video length: the graph stays accessible
-              however long the video runs.</p>
+              however long the video runs. <a href="#memory-curve">See it over 2,140&nbsp;frames&nbsp;↓</a></p>
           </div>
         </div>
       </div>
@@ -160,6 +179,33 @@
         <span class="step-body"><p>Temporal validation, redundancy compaction and utility-guided eviction keep the graph within node and token
           budgets, retiring evidence by <b>usefulness rather than age</b>.</p></span>
       </button>
+    </div>
+  </div>
+
+  <!-- Schematic of Proposition 1 (static/js/main.js, "WHAT STAYS REACHABLE") -->
+  <div class="reach" id="reach">
+    <div class="reach-head">
+      <div>
+        <h3>What stays reachable</h3>
+        <p class="note">A schematic of Proposition&nbsp;1. SAM&nbsp;3 reads the first frame and the
+          <i>K</i>&nbsp;=&nbsp;6 most recent frames it retained, and it retains only frames where the target was
+          found. MEMOIR keeps that native memory and adds region nodes from every earlier frame, within a fixed budget.</p>
+      </div>
+      <div class="reach-ctl">
+        <button class="icon play" id="reach-play" type="button" aria-label="Play">
+          <svg class="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/></svg>
+          <svg class="i-pause" viewBox="0 0 24 24"><path d="M7 5h3.6v14H7zM13.4 5H17v14h-3.6z" fill="currentColor"/></svg>
+        </button>
+        <input type="range" id="reach-t" min="1" max="47" value="1" aria-label="Current frame">
+      </div>
+    </div>
+    <div class="reach-fig" id="reach-fig"></div>
+    <p class="reach-msg" id="reach-msg" aria-live="polite"></p>
+    <div class="chart-legend reach-legend">
+      <span><i style="background:var(--c-sam3)"></i>native memory read now</span>
+      <span><i style="background:var(--c-ours)"></i>target region in the graph</span>
+      <span><i style="background:#b9b2a6"></i>background region in the graph</span>
+      <span><i class="ring"></i>retrieved for the returning target</span>
     </div>
   </div>
 </section>
@@ -241,6 +287,8 @@
           </button>
           <span class="time" id="t-cur">0:00.0</span>
           <div class="timeline" id="timeline" role="slider" tabindex="0" aria-label="Seek" aria-valuemin="0">
+            <svg class="tl-spark" id="tl-spark" viewBox="0 0 1000 34" preserveAspectRatio="none" aria-hidden="true"></svg>
+            <div class="tl-cursor" id="tl-cursor"></div>
             <div class="tl-track"></div>
             <div class="tl-fill" id="tl-fill"></div>
             <div class="tl-bands" id="tl-bands"></div>
@@ -268,6 +316,7 @@
         <div class="legend">
           <span><i class="hatch"></i>target out of view</span>
           <span><i class="mark"></i>return compared on the clip card</span>
+          <span><i class="jline"></i>MEMOIR <i class="jline dash"></i>SAM 3: per-frame <i>J</i> above the timeline (hover to read)</span>
           <span><i>J</i> (top right): per-frame region similarity to the ground truth, on the 6&nbsp;fps scored frames</span>
         </div>
       </div>
@@ -295,14 +344,23 @@
     <div class="stat"><span class="stat-v">+8.9</span><span class="stat-l">reappearance <i>J</i>&amp;<i>F</i> after &gt;8&nbsp;s absence</span></div>
   </div>
 
-  <h3>Comparison on seven VOS benchmarks</h3>
+  <div class="table-head">
+    <h3>Comparison on seven VOS benchmarks</h3>
+    <div class="table-ctl">
+      <span>MEMOIR on</span>
+      <div class="seg" id="seg-base" role="tablist" aria-label="Base model of MEMOIR">
+        <button data-k="sam3" class="on">SAM 3</button>
+        <button data-k="sam21">SAM 2.1</button>
+      </div>
+    </div>
+  </div>
   <div class="table-wrap">
     <table class="results">
       <thead>
         <tr><th rowspan="2">Method</th><th>SA-V val</th><th>SA-V test</th><th>LVOS v2 val</th><th>MOSE v1 val</th><th>DAVIS 2017 val</th><th>YTVOS 2019 val</th><th>MOSE v2 val</th></tr>
         <tr class="metric"><th><i>J</i>&amp;<i>F</i></th><th><i>J</i>&amp;<i>F</i></th><th><i>J</i>&amp;<i>F</i></th><th><i>J</i>&amp;<i>F</i></th><th><i>J</i>&amp;<i>F</i></th><th><i>G</i></th><th><i>J</i>&amp;<i>Ḟ</i></th></tr>
       </thead>
-      <tbody>
+      <tbody id="tb-sam3">
         <tr class="group"><td colspan="8">Frame-level memory</td></tr>
         <tr><td>STCN</td><td>61.0</td><td>62.5</td><td>60.6</td><td>52.5</td><td>85.4</td><td>82.7</td><td>29.7</td></tr>
         <tr><td>RDE</td><td>51.8</td><td>53.9</td><td>62.2</td><td>46.8</td><td>84.2</td><td>81.9</td><td>32.0</td></tr>
@@ -320,11 +378,27 @@
         <tr class="base"><td>SAM 3<sup>§</sup></td><td class="u">83.5</td><td class="u">84.4</td><td class="u">88.5</td><td class="b">78.4</td><td class="b">92.2</td><td class="u">89.7</td><td class="u">60.3</td></tr>
         <tr class="ours"><td>SAM 3 + MEMOIR</td><td class="b">84.3</td><td class="b">85.0</td><td class="b">90.1</td><td class="b">78.4</td><td class="u">91.8</td><td class="b">90.0</td><td class="b">62.4</td></tr>
       </tbody>
+      <tbody id="tb-sam21" hidden>
+        <tr class="group"><td colspan="8">SAM 2.1-based methods (MEMOIR applied to SAM&nbsp;2.1)</td></tr>
+        <tr class="base"><td>SAM 2.1</td><td>78.6</td><td>79.6</td><td>84.1</td><td>74.5</td><td>90.6</td><td class="u">88.7</td><td>49.5</td></tr>
+        <tr><td>SAM2.1Long</td><td>81.1</td><td>81.2</td><td>85.9</td><td>75.2</td><td class="b">91.4</td><td class="u">88.7</td><td>51.5</td></tr>
+        <tr><td>SAMURAI</td><td>79.8</td><td>80.0</td><td>84.2</td><td>72.6</td><td>89.9</td><td>88.3</td><td>51.1</td></tr>
+        <tr><td>DAM4SAM<sup>‡</sup></td><td>80.5</td><td>81.0</td><td>85.5</td><td>75.6</td><td>–</td><td>–</td><td>51.2</td></tr>
+        <tr><td>SAMITE<sup>†</sup></td><td>80.8</td><td>81.3</td><td>85.8</td><td class="u">76.8</td><td>–</td><td>–</td><td>–</td></tr>
+        <tr><td>HiM2SAM<sup>†</sup></td><td>81.0</td><td class="u">81.5</td><td>86.1</td><td class="b">77.0</td><td>–</td><td>–</td><td>–</td></tr>
+        <tr><td>SeC</td><td class="b">82.7</td><td class="b">81.7</td><td class="u">86.5</td><td>75.3</td><td class="u">91.3</td><td>88.6</td><td class="b">53.8</td></tr>
+        <tr><td>SENTRY-S2</td><td>79.4</td><td>80.1</td><td>84.9</td><td>75.8</td><td>–</td><td>–</td><td>–</td></tr>
+        <tr class="ours"><td>SAM 2.1 + MEMOIR</td><td class="u">81.7</td><td>81.2</td><td class="b">87.3</td><td>75.8</td><td>89.8</td><td class="b">88.9</td><td class="u">52.8</td></tr>
+      </tbody>
     </table>
   </div>
   <p class="note table-note"><b>Bold</b>: best, <u>underline</u>: second best. † reported by SENTRY, ‡ reported in MOSEv2,
     §&nbsp;reported by SAM&nbsp;3.<br>MEMOIR and SAM&nbsp;3 share the identical frozen backbone, so their gap isolates the
     graph memory.</p>
+  <p class="note table-note" id="note-sam21" hidden>The same method on SAM&nbsp;2.1, changing only the FGAL distance threshold
+    (τ<sub>g</sub>&nbsp;=&nbsp;1.10): +3.1 on SA-V val, +3.2 on LVOSv2 (the best among SAM&nbsp;2.1-based methods) and +3.3 on
+    MOSEv2 over SAM&nbsp;2.1. The weaker native memory of SAM&nbsp;2.1 leaves more long-term evidence for retrieval to
+    recover.</p>
 
   <div class="results-grid">
     <div class="chart-card">
@@ -363,7 +437,46 @@
     </div>
   </div>
 
-  <div class="chart-card wide">
+  <div class="chart-card wide" id="memory-curve">
+    <div class="chart-head">
+      <div>
+        <h3>Bounded, however long the video runs</h3>
+        <p class="note">The longest LVOSv2 val video (2,140 frames), log scale. The same graph memory with and without its budgets.</p>
+      </div>
+    </div>
+    <div class="chart-legend"><span><i class="line" style="background:var(--c-ours)"></i>MEMOIR</span><span><i class="line dash" style="color:var(--c-sam3)"></i>SAM 3</span><span><i class="line" style="background:var(--c-var)"></i>MEMOIR without budgets</span></div>
+    <div class="chart" id="chart-mem"></div>
+    <p class="note">Once the graph reaches its node cap (frame 67), MEMOIR holds steady near 1.4&nbsp;GB above weights and
+      frames, against 0.72&nbsp;GB for SAM&nbsp;3, and stores about 120k graph tokens. Without the budgets the same graph
+      never levels off: 10.8M tokens and 62&nbsp;GB by the last frame.</p>
+    <button class="table-toggle" data-for="chart-mem">Show as table</button>
+    <div class="chart-table" id="table-chart-mem" hidden></div>
+  </div>
+
+  <div class="chart-card wide gran" id="why-regions">
+    <div class="gran-fig">
+      <canvas id="gran-canvas" width="540" height="960" role="img"
+        aria-label="One frame of the dancing-class video cut into nodes; the node holding the tracked dancer is highlighted"></canvas>
+    </div>
+    <div class="gran-side">
+      <h3>Why region nodes?</h3>
+      <p class="note">One frame of the video above (3.0&nbsp;s), from the stretch whose regions MEMOIR retrieves when the
+        dancer returns 13&nbsp;s later. The blue outline is the tracked dancer. Cut the frame into memory nodes three ways
+        and look at the node that holds her.</p>
+      <div class="seg" id="seg-gran" role="tablist" aria-label="Node granularity">
+        <button data-k="frame">Whole frame</button>
+        <button data-k="grid">6×6 grid</button>
+        <button data-k="region" class="on">FGAL regions</button>
+      </div>
+      <div class="gran-bars" id="gran-bars"></div>
+      <p class="note" id="gran-note"></p>
+      <p class="note">Purer nodes carry less background into retrieval. Reappearance <i>J</i>&amp;<i>Ḟ</i><sub>r</sub> on
+        LVOSv2 rises from 76.7 with frame units to 77.9 with grid units and 79.1 with regions
+        (<a href="#abl-card">all splits below</a>).</p>
+    </div>
+  </div>
+
+  <div class="chart-card wide" id="abl-card">
     <div class="chart-head">
       <div>
         <h3>What each component contributes</h3>
@@ -420,7 +533,7 @@
   (function () {
     var s = document.getElementById("sgm-viz");
     if (!s) return;
-    var go = function () { import("./static/js/sgm/app.js?v=202612182157").catch(function (e) { console.error(e); }); };
+    var go = function () { import("./static/js/sgm/app.js?v=202612182309").catch(function (e) { console.error(e); }); };
     if ("IntersectionObserver" in window) {
       var io = new IntersectionObserver(function (es) {
         if (es.some(function (e) { return e.isIntersecting; })) { io.disconnect(); go(); }
@@ -429,8 +542,10 @@
     } else go();
   })();
 </script>
-<script src="static/js/clips.js?v=202612182157"></script>
-<script src="static/js/clip_scores.js?v=202612182157"></script>
-<script src="static/js/main.js?v=202612182249"></script>
+<script src="static/js/clips.js?v=202612182309"></script>
+<script src="static/js/clip_scores.js?v=202612182309"></script>
+<script src="static/js/memory_curve.js?v=202612182309"></script>
+<script src="static/js/granularity.js?v=202612182309"></script>
+<script src="static/js/main.js?v=202612182309"></script>
 </body>
 </html>

@@ -12,12 +12,15 @@ root of `main`.
 index.html                 the page
 static/css/style.css       styles (palette from the paper's figures)
 static/js/clips.js         list of video clips for the "Video results" player  <- edit this
-static/js/main.js          method carousel, video player, charts, lightbox, BibTeX copy
+static/js/main.js          hero loop, method carousel, reachability schematic, video player, charts, lightbox, BibTeX copy
+static/js/clip_scores.js   per-frame J of each clip (tools/make_clip_scores.py): live score and J strip in the player
+static/js/memory_curve.js  memory over the longest LVOSv2 video, paper Fig. 3 (tools/make_memory_curve.py)
+static/js/granularity.js   one frame cut into frame / grid / region nodes, "Why region nodes?" (tools/make_granularity.py)
 static/js/sgm/, static/css/sgm.css   "Inside the memory": 3D replay of MEMOIR's graph memory (ES modules, lazy-loaded)
 static/js/vendor/          three.js r170 and OrbitControls (MIT, see three.LICENSE)
 static/data/sgm/, static/images/sgm/   trace data and frame thumbnails for that section (tools/trace/export_web.py)
 static/images/             figures (cropped from the paper PDF; replace with the source exports for sharper images)
-static/videos/             <id>.mp4 per clip (SAM 3 left, SAM 3 + MEMOIR right)
+static/videos/             <id>.mp4 per clip (SAM 3 left, SAM 3 + MEMOIR right); hero.mp4, the 5.5 s loop at the top
 tools/render_comparison.py renders a clip's side-by-side video from the evaluator's prediction PNGs
 tools/trace/               records one MEMOIR run (SLURM GPU job) and exports it for "Inside the memory"
 .nojekyll                  serve files as they are (no Jekyll processing)
@@ -33,7 +36,10 @@ works for everything except "Inside the memory", whose ES modules and data files
 
 | File | Content | Status |
 |---|---|---|
-| `static/images/teaser.jpg` | Fig. 1, MEMOIR vs. SAM 3 at reappearance | cropped from PDF |
+| `static/images/teaser.jpg` | Fig. 1, MEMOIR vs. SAM 3 at reappearance (opens from the hero caption) | cropped from PDF |
+| `static/videos/hero.mp4`, `static/images/hero-poster.jpg` | hero loop, cut from `sav-030268.mp4` | see `tools/VIDEOS.md` |
+| `static/images/og.jpg` | 1200×630 link preview (title over the hero frame) | generated |
+| `static/images/granularity.jpg` | frame 72 of SA-V `sav_030268` with the tracked mask | `tools/make_granularity.py` |
 | `static/images/overview.jpg` | Fig. 2, method overview | cropped from PDF |
 | `static/images/sgm.jpg` | Fig. 4, structured graph memory | cropped from PDF |
 | `static/images/retrieval.jpg` | Fig. 5, QCGR at reappearance (LVOSv2) | cropped from PDF |

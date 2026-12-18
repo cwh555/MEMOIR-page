@@ -6,7 +6,7 @@
 #SBATCH --ntasks=1
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=12
-#SBATCH --time=00:12:00
+#SBATCH --time=00:15:00
 #SBATCH --exclude=25a-hgpn001,25a-hgpn003,25a-hgpn036,25a-hgpn037,25a-hgpn038,25a-hgpn039,25a-hgpn143
 #SBATCH -o /work/u2045749/MEMOIR-page/tools/trace/logs/%x_%j.out
 #
@@ -17,7 +17,9 @@
 # Do not pass --mem or --export=NONE (CUDA was not visible inside jobs with them).
 set -u -o pipefail
 MODE=${1:-paper}
-VIDEO=sav_029254
+VIDEO=${VIDEO:-sav_029254}            # sbatch --export=ALL,VIDEO=sav_030268,OBJ=1 trace.sbatch paper
+OBJ=${OBJ:-0}
+OBJDIR=$(printf "%03d" $OBJ)
 TRACE_DIR=/work/u2045749/MEMOIR-page/tools/trace
 MEMOIR=/work/u2045749/MEMOIR
 PY=/work/u2045749/env/venv/bin/python
@@ -29,7 +31,7 @@ echo "node $(hostname) job ${SLURM_JOB_ID:-none} mode $MODE memoir $(git -C $MEM
 nvidia-smi -L
 
 # Fail fast (before any GPU work) when the inputs are not there.
-for d in "$SRC/JPEGImages_24fps/$VIDEO" "$SRC/Annotations_6fps/$VIDEO/000"; do
+for d in "$SRC/JPEGImages_24fps/$VIDEO" "$SRC/Annotations_6fps/$VIDEO/$OBJDIR"; do
     [ -d "$d" ] || { echo "MISSING $d"; exit 2; }
 done
 [ -f "$CKPT" ] || { echo "MISSING $CKPT"; exit 2; }
@@ -56,7 +58,7 @@ run_one() {
     local out=$OUT_ROOT/${VIDEO}_${cap}
     rm -rf "$out/eval"
     local S=$(date +%s)
-    $PY -u $TRACE_DIR/trace_run.py run --capacity $cap --video $VIDEO --obj_id 0 \
+    $PY -u $TRACE_DIR/trace_run.py run --capacity $cap --video $VIDEO --obj_id $OBJ \
         --dataset_root $DS --sam3_checkpoint $CKPT --out $out
     local rc=$?
     echo "trace $cap rc=$rc in $(( $(date +%s) - S ))s"

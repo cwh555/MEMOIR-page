@@ -29,6 +29,7 @@
     let x = ev.clientX + pad, y = ev.clientY + pad;
     if (x + w > innerWidth - 8) x = ev.clientX - w - pad;
     if (y + h > innerHeight - 8) y = ev.clientY - h - pad;
+    x = Math.max(8, Math.min(x, innerWidth - w - 8));          // keep it on screen on narrow phones
     tip.style.left = x + "px";
     tip.style.top = y + "px";
   }
@@ -49,16 +50,187 @@
 
   const lb = $("#lightbox");
   document.addEventListener("click", (e) => {
-    const img = e.target.closest("img[data-zoom]");
+    const img = e.target.closest("img[data-zoom], [data-zoom-src]");   // an image, or a button naming one
     if (!img) return;
-    lb.querySelector("img").src = img.currentSrc || img.src;
-    lb.querySelector("img").alt = img.alt;
+    lb.querySelector("img").src = img.dataset.zoomSrc || img.currentSrc || img.src;
+    lb.querySelector("img").alt = img.dataset.zoomCap || img.alt;
     const cap = img.closest("figure") && img.closest("figure").querySelector("figcaption b");
-    lb.querySelector("p").textContent = cap ? cap.textContent : "";
+    lb.querySelector("p").textContent = img.dataset.zoomCap || (cap ? cap.textContent : "");
     lb.hidden = false;
   });
   lb.addEventListener("click", () => { lb.hidden = true; });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") lb.hidden = true; });
+
+  /* ------------------------------------------------- WHAT STAYS REACHABLE (Prop. 1) */
+  // Schematic of the paper's Fig. 1 case: the target is away for frames [AWAY0, AWAY1). SAM 3 reads frame 0 and the
+  // K most recent frames it retained, and retains a frame only if it found the target there (t-1 always); after the
+  // return it misses the target (J = 0 in Fig. 1), so it retains nothing new. MEMOIR keeps the same native memory
+  // (finding the target again) and adds region nodes of every frame that left the recent window, fewer per frame
+  // as frames age (budget).
+  (() => {
+    const box = $("#reach-fig");
+    if (!box) return;
+    const F = 48, K = 6, AWAY0 = 18, AWAY1 = 34, RET = 6;     // RET: frames after the return that show retrieval
+    const C = { sam3: css("--c-sam3"), ours: css("--c-ours") };   // the chart palette (declared later in the file)
+    const present = (s) => s < AWAY0 || s >= AWAY1;
+    const found = { sam3: (s) => s < AWAY0, ours: present };
+    const reads = (who, t) => {                               // {0} U TopK({t-1} U {s < t-1 : found})
+      const o = [];
+      for (let s = t - 1; s >= 1 && o.length < K; s--) if (s === t - 1 || found[who](s)) o.push(s);
+      return new Set([0, ...o]);
+    };
+    const kept = (age) => (age <= 12 ? 3 : age <= 24 ? 2 : 1);   // regions kept per graph frame
+    const slider = $("#reach-t"), btn = $("#reach-play"), msg = $("#reach-msg");
+    let t = 1, timer = 0;
+    function draw() {
+      const W = box.clientWidth || 800, narrow = W < 560, L = narrow ? 58 : 76, cw = (W - L - 4) / F;
+      const rows = { tgt: 10, sam3: 30, ours: 62, graph: 86 }, H = 122;
+      const x = (s) => L + s * cw;
+      box.innerHTML = "";
+      const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, height: H, role: "img",
+        "aria-label": `Frame ${t}: memory that SAM 3 and MEMOIR can read` }, box);
+      [["target", rows.tgt + 4], ["SAM 3", rows.sam3 + 8], ["MEMOIR", rows.ours + 8], ["+ graph", rows.graph + 10]]
+        .forEach(([n, y]) => text(svg, 0, y, n, "reach-l"));
+      const r3 = reads("sam3", t), ro = reads("ours", t);
+      const back = t >= AWAY1 && t < AWAY1 + RET;
+      for (let s = 0; s < F; s++) {
+        const fut = s >= t, w = Math.max(1.5, cw - (cw > 6 ? 1.5 : 0.6));
+        svgEl("rect", { x: x(s), y: rows.tgt, width: w, height: 8, rx: 1.5, fill: present(s) ? (fut ? "#e4ded5" : "#5c5650") : "none",
+          stroke: present(s) ? "none" : "#cfc8bd", "stroke-dasharray": "2 2" }, svg);
+        if (fut) continue;
+        svgEl("rect", { x: x(s), y: rows.sam3, width: w, height: 16, rx: 2, fill: r3.has(s) ? C.sam3 : "#f1ece4" }, svg);
+        svgEl("rect", { x: x(s), y: rows.ours, width: w, height: 16, rx: 2, fill: ro.has(s) ? C.sam3 : "#f1ece4" }, svg);
+        if (s >= 1 && s < t - K) {                         // left the recent window: region nodes in the graph
+          const n = kept(t - s), rr = Math.min(3.2, cw / 2 - 0.3);
+          for (let k = 0; k < n; k++) {
+            const tg = k === 0 && present(s) && s < t;
+            const cx = x(s) + w / 2, cy = rows.graph + 4 + k * (rr * 2 + 3);
+            svgEl("circle", { cx, cy, r: rr, fill: tg ? C.ours : "#b9b2a6" }, svg);
+            if (tg && back && s < AWAY0) svgEl("circle", { cx, cy, r: rr + 2.2, fill: "none", stroke: "#5a3fc8", "stroke-width": 1.6 }, svg);
+          }
+        }
+      }
+      svgEl("line", { x1: x(t) - 1, x2: x(t) - 1, y1: 2, y2: H - 2, stroke: "var(--ink)", "stroke-width": 1.5 }, svg);
+      text(svg, Math.min(x(t) + 3, W - 40), 4, "now", "reach-now");
+      const away = t >= AWAY0 && t < AWAY1;
+      msg.innerHTML = t < AWAY0
+        ? "<b>Target in view.</b> Both read the first frame and the latest frames. Frames that leave the recent window become region nodes in MEMOIR's graph."
+        : away ? "<b>Target away.</b> Frames without the target are not retained, so SAM&nbsp;3's window stays on the frames of the exit. MEMOIR's graph keeps growing; older frames keep fewer nodes under the budget."
+        : back ? "<b>Target back.</b> SAM&nbsp;3 reads only the exit frames and misses her. MEMOIR's unstable regions query the graph and retrieve her regions from before she left (ringed)."
+        : "<b>Afterwards.</b> SAM&nbsp;3, still missing the target, retains no new frames and stays on the exit. MEMOIR found her, so its window refills with current frames.";
+      slider.value = t;
+    }
+    const step = () => { t = t >= F - 1 ? 1 : t + 1; draw(); if (t === F - 1) { stop(); timer = setTimeout(play, 1800); } };
+    function play() { stop(); btn.classList.add("playing"); btn.setAttribute("aria-label", "Pause"); timer = setInterval(step, 380); }
+    function stop() { clearInterval(timer); clearTimeout(timer); timer = 0; btn.classList.remove("playing"); btn.setAttribute("aria-label", "Play"); }
+    btn.addEventListener("click", () => (btn.classList.contains("playing") ? stop() : play()));
+    slider.addEventListener("input", () => { stop(); t = +slider.value; draw(); });
+    draw();
+    if ("ResizeObserver" in window) { let w0 = 0; new ResizeObserver(() => { if (Math.abs(box.clientWidth - w0) > 2) { w0 = box.clientWidth; draw(); } }).observe(box); }
+    if (!matchMedia("(prefers-reduced-motion: reduce)").matches && "IntersectionObserver" in window) {
+      let started = false;                                    // start once, the first time it is on screen
+      new IntersectionObserver(([e]) => {
+        if (e.isIntersecting && !started) { started = true; play(); }
+        else if (!e.isIntersecting && btn.classList.contains("playing")) stop();
+      }, { threshold: 0.4 }).observe(box);
+    }
+  })();
+
+  /* ------------------------------------------------------------- hero loop */
+  (() => {
+    const box = $("#hero-vid");
+    if (!box) return;
+    const v = $("video", box), st = $(".hero-state", box);
+    const BACK = 2.2;          // the dancer returns 2.2 s into the loop (16.2 s in the source video)
+    const label = () => {
+      const back = v.currentTime >= BACK;
+      setLabel(back ? "Target back in view" : "Target out of view", back);
+    };
+    const setLabel = (txt, back) => { if (st.textContent !== txt) { st.textContent = txt; st.classList.toggle("back", back); } };
+    if ("requestVideoFrameCallback" in v) { const f = () => { label(); v.requestVideoFrameCallback(f); }; v.requestVideoFrameCallback(f); }
+    else v.addEventListener("timeupdate", label);
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) { v.controls = true; return; }   // no autoplay
+    const tryPlay = () => { const p = v.play(); if (p && p.catch) p.catch(() => { v.controls = true; }); };
+    if ("IntersectionObserver" in window) {   // play only while on screen
+      new IntersectionObserver(([e]) => { if (e.isIntersecting) tryPlay(); else v.pause(); }).observe(box);
+    } else tryPlay();
+  })();
+
+  /* ------------------------------------------------- why region nodes (granularity) */
+  (() => {
+    const G = window.MEMOIR_GRAN, cv = $("#gran-canvas");
+    if (!G || !cv) return;
+    const N = 72, AL = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-_";
+    const lab = Array.from(G.labels, (ch) => AL.indexOf(ch)), tgt = Array.from(G.target, (ch) => +ch / 9);
+    const total = tgt.reduce((a, b) => a + b, 0);
+    // node id of every 72x72 memory-token cell under each way of cutting the frame
+    const NODES = {
+      frame: { name: "Whole frame", id: () => 0 },
+      grid: { name: "6×6 grid", id: (i) => Math.floor(Math.floor(i / N) / 12) * 6 + Math.floor((i % N) / 12) },
+      region: { name: "FGAL regions", id: (i) => lab[i] },
+    };
+    const stats = {};
+    for (const k in NODES) {
+      const cells = {}, tsum = {};
+      for (let i = 0; i < N * N; i++) { const n = NODES[k].id(i); cells[n] = (cells[n] || 0) + 1; tsum[n] = (tsum[n] || 0) + tgt[i]; }
+      const ids = Object.keys(cells).map(Number);
+      const hold = ids.reduce((b, n) => (tsum[n] > tsum[b] ? n : b), ids[0]);       // node holding most of the dancer
+      stats[k] = { count: ids.length, cells, tsum, hold, purity: tsum[hold] / cells[hold], share: tsum[hold] / total };
+    }
+    const img = new Image();
+    img.src = $("#gran-canvas").dataset.src || "static/images/granularity.jpg";
+    const ctx = cv.getContext("2d"), W = cv.width, H = cv.height, cw = W / N, ch = H / N;
+    const ORANGE = css("--orange") || "#e07b39";
+    let mode = "region";
+    function draw() {
+      const nid = NODES[mode].id, st = stats[mode];
+      ctx.clearRect(0, 0, W, H);
+      if (img.complete && img.naturalWidth) ctx.drawImage(img, 0, 0, W, H);
+      // dim the frame, then redraw the holding node undimmed (clipped to its cells on integer pixels: no seams)
+      ctx.fillStyle = "rgba(20,18,16,.3)"; ctx.fillRect(0, 0, W, H);
+      const X = (c) => Math.round(c * cw), Y = (r) => Math.round(r * ch);
+      ctx.save(); ctx.beginPath();
+      for (let i = 0; i < N * N; i++) if (nid(i) === st.hold) { const c = i % N, r = Math.floor(i / N); ctx.rect(X(c), Y(r), X(c + 1) - X(c), Y(r + 1) - Y(r)); }
+      ctx.clip();
+      if (img.complete && img.naturalWidth) ctx.drawImage(img, 0, 0, W, H);
+      ctx.fillStyle = "rgba(224,123,57,.14)"; ctx.fillRect(0, 0, W, H);
+      ctx.restore();
+      // node boundaries: white between nodes, orange around the holding node
+      const seg = (hold) => {
+        ctx.beginPath();
+        for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
+          const a = nid(r * N + c);
+          if (c < N - 1) { const b = nid(r * N + c + 1); if (a !== b && (!hold || a === st.hold || b === st.hold)) { ctx.moveTo((c + 1) * cw, r * ch); ctx.lineTo((c + 1) * cw, (r + 1) * ch); } }
+          if (r < N - 1) { const b = nid((r + 1) * N + c); if (a !== b && (!hold || a === st.hold || b === st.hold)) { ctx.moveTo(c * cw, (r + 1) * ch); ctx.lineTo((c + 1) * cw, (r + 1) * ch); } }
+        }
+        ctx.stroke();
+      };
+      ctx.lineWidth = 2; ctx.strokeStyle = "rgba(255,255,255,.85)"; seg(false);
+      ctx.lineWidth = 4; ctx.strokeStyle = ORANGE; seg(true);
+      if (mode === "frame") { ctx.lineWidth = 6; ctx.strokeRect(3, 3, W - 6, H - 6); }
+      const pct = (v) => (v < 0.1 ? (100 * v).toFixed(1) : Math.round(100 * v)) + "%";
+      $("#gran-bars").innerHTML = Object.keys(NODES).map((k) => {
+        const s2 = stats[k];
+        return `<button type="button" class="gran-row${k === mode ? " on" : ""}" data-k="${k}">` +
+          `<span class="gl">${NODES[k].name}<small>${s2.count} node${s2.count > 1 ? "s" : ""}</small></span>` +
+          `<span class="gb"><i style="width:${Math.max(0.6, 100 * s2.purity)}%"></i></span><b>${pct(s2.purity)}</b></button>`;
+      }).join("");
+      $("#gran-note").innerHTML = `${NODES[mode].name}: the node holding the dancer is <b>${pct(st.purity)}</b> dancer ` +
+        `and ${pct(1 - st.purity)} background, and it holds ${pct(st.share)} of her.`;
+    }
+    function set(k) { mode = k; $$("#seg-gran button").forEach((b) => b.classList.toggle("on", b.dataset.k === k)); draw(); }
+    $("#seg-gran").addEventListener("click", (e) => { const b = e.target.closest("button[data-k]"); if (b) set(b.dataset.k); });
+    $("#gran-bars").addEventListener("click", (e) => { const b = e.target.closest("button[data-k]"); if (b) set(b.dataset.k); });
+    cv.addEventListener("pointermove", (e) => {
+      const r = cv.getBoundingClientRect(), c = Math.floor((e.clientX - r.left) / r.width * N), rr = Math.floor((e.clientY - r.top) / r.height * N);
+      if (c < 0 || rr < 0 || c >= N || rr >= N) return hideTip();
+      const st = stats[mode], n = NODES[mode].id(rr * N + c);
+      showTip(`${NODES[mode].name}: node of ${st.cells[n]} memory tokens<br>dancer <b>${(100 * st.tsum[n] / st.cells[n]).toFixed(1)}%</b> of it`, e);
+    });
+    cv.addEventListener("pointerleave", hideTip);
+    img.onload = draw;
+    draw();
+  })();
 
   /* ------------------------------------------------------------------ bibtex */
   $("#copy-bib").addEventListener("click", async (e) => {
@@ -150,7 +322,7 @@
   const sides = ["sam3", "memoir"];
   const GAP = 12;   // px between the two panels inside each video (tools/render_comparison.py GAP)
   const btnPlay = $("#btn-play"), tl = $("#timeline"), status = $("#status");
-  const fillEl = $("#tl-fill"), headEl = $("#tl-head"), tCur = $("#t-cur");
+  const fillEl = $("#tl-fill"), headEl = $("#tl-head"), tCur = $("#t-cur"), cursorEl = $("#tl-cursor");
   const scoreEl = {}; sides.forEach((s) => (scoreEl[s] = $(`[data-score="${s}"]`, player)));
   let cur = null, dur = 0, playing = false, rate = 1, raf = 0, dragging = false;
 
@@ -205,18 +377,41 @@
       d.style.left = (100 * m.t / dur) + "%";
       marks.appendChild(d);
     });
+    drawSpark();
     tl.setAttribute("aria-valuemax", dur.toFixed(1));
     $("#t-dur").textContent = fmtTime(dur);
   }
 
+  // Per-frame J of both methods above the seek track; lines break where the target is out of view.
+  function drawSpark() {
+    const sp = $("#tl-spark"), d = SCORES[cur.id];
+    tl.classList.toggle("has-spark", !!d);
+    if (!d) { sp.innerHTML = ""; return; }
+    const H = 34, X = (t) => (1000 * t / dur).toFixed(1), Y = (j) => (2 + (1 - j) * (H - 4)).toFixed(1);
+    const line = (vals) => {
+      let p = "", pen = false;
+      d.t.forEach((t, i) => {
+        if (d.e[i] || t > dur) { pen = false; return; }
+        p += (pen ? "L" : "M") + X(t) + " " + Y(vals[i]); pen = true;
+      });
+      return p;
+    };
+    sp.innerHTML = (cur.absent || []).map(([a, b]) =>
+      `<rect class="ab" x="${X(Math.max(0, a))}" y="0" width="${(1000 * (Math.min(dur, b) - Math.max(0, a)) / dur).toFixed(1)}" height="${H}"/>`).join("") +
+      `<line class="base" x1="0" x2="1000" y1="${Y(0)}" y2="${Y(0)}"/>` +
+      `<path class="j m" d="${line(d.m)}"/><path class="j s" d="${line(d.s)}"/>`;   // dashed SAM 3 on top: visible where both agree
+  }
+
   const SCORES = window.MEMOIR_SCORES || {};
+  function scoreIndex(d, t) {                  // last scored frame at or before t, or -1
+    if (!d || !d.t.length || t < d.t[0] - 1e-3) return -1;
+    let lo = 0, hi = d.t.length - 1;
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (d.t[mid] <= t + 1e-3) lo = mid; else hi = mid - 1; }
+    return lo;
+  }
   function liveScores(t) {
     const d = cur && SCORES[cur.id];
-    let lo = -1;
-    if (d && d.t.length && t >= d.t[0] - 1e-3) {
-      let hi = d.t.length - 1; lo = 0;          // last scored frame at or before t
-      while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (d.t[mid] <= t + 1e-3) lo = mid; else hi = mid - 1; }
-    }
+    const lo = scoreIndex(d, t);
     sides.forEach((s) => {
       if (lo < 0) { setHTML(scoreEl[s], ""); return; }
       const j = (s === "sam3" ? d.s : d.m)[lo];
@@ -232,7 +427,7 @@
     if (Math.abs(p - lastP) > 1e-4) {           // transform: no layout work per frame
       lastP = p;
       fillEl.style.transform = `scaleX(${p})`;
-      headEl.style.left = p * 100 + "%";
+      headEl.style.left = cursorEl.style.left = p * 100 + "%";
     }
     setText(tCur, fmtTime(t));
     liveScores(t);
@@ -402,6 +597,18 @@
   tl.addEventListener("pointerdown", (ev) => { dragging = true; tl.setPointerCapture(ev.pointerId); seekFromEvent(ev); });
   tl.addEventListener("pointermove", (ev) => { if (dragging) seekFromEvent(ev); });
   tl.addEventListener("pointerup", () => { dragging = false; });
+  // hover readout of the J strip (mouse only; touch scrubs)
+  tl.addEventListener("pointermove", (ev) => {
+    const d = cur && SCORES[cur.id];
+    if (dragging || ev.pointerType !== "mouse" || !d || !dur) return;
+    const r = tl.getBoundingClientRect(), t = dur * Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width));
+    const i = scoreIndex(d, t);
+    if (i < 0) { hideTip(); return; }
+    const v = (j) => `<b>${j.toFixed(2)}</b>`;
+    showTip(`${fmtTime(t)}<br>` + (d.e[i] ? "target out of view"
+      : `MEMOIR <i>J</i> ${v(d.m[i])} · SAM&nbsp;3 <i>J</i> ${v(d.s[i])}`), ev);
+  });
+  tl.addEventListener("pointerleave", hideTip);
   tl.addEventListener("pointercancel", () => { dragging = false; });
   tl.addEventListener("keydown", (ev) => {
     const step = ev.shiftKey ? 5 : 1;
@@ -617,8 +824,96 @@
         .concat(ABL.map((r) => { const v = r.v[b][mi]; return [r.n, fmt1(v), signed(v - full), signed(v - base)]; })));
   }
 
-  const charts = { "chart-split": drawSplit, "chart-gain": drawGain, "chart-abl": drawAbl };
+  /* ---- 4. memory over the longest LVOSv2 video (paper Fig. 3): two log-scale panels, shared crosshair ---- */
+  const MC = window.MEMOIR_MEMCURVE;
+  const compact = (v) => v >= 1e6 ? (v / 1e6).toFixed(v >= 1e7 ? 1 : 2) + "M" : v >= 1e3 ? Math.round(v / 1e3) + "k" : String(Math.round(v));
+  const gbs = (v) => (v < 10 ? v.toFixed(2) : v.toFixed(1)) + " GB";
+  const MEM_PANELS = [
+    { key: "gpu", title: "GPU memory beyond weights and frames", lo: 0.5, hi: 100, ticks: [0.5, 1, 2, 5, 10, 20, 50, 100],
+      tick: (v) => v + (v === 100 ? " GB" : ""), fmt: gbs,
+      series: [["n", "variant", "no budgets"], ["m", "ours", "MEMOIR"], ["s", "sam3", "SAM 3"]] },
+    { key: "tok", title: "Memory tokens stored in the graph", lo: 1e3, hi: 3e7, ticks: [1e3, 1e4, 1e5, 1e6, 1e7],
+      tick: (v) => v >= 1e6 ? v / 1e6 + "M" : v / 1e3 + "k", fmt: compact,
+      series: [["n", "variant", "no budgets"], ["m", "ours", "MEMOIR"]] },
+  ];
+  const CAP_FRAME = 67;   // first frame at which MEMOIR's graph reaches its 1,000-node cap (from the same run)
+  function drawMem() {
+    const box = $("#chart-mem");
+    if (!MC || !box) return;
+    const W = box.clientWidth || 900, two = W >= 720, gap = 40;
+    const pw = two ? (W - gap) / 2 : W, ph = two ? 250 : 220;
+    const H = two ? ph : 2 * ph + 24;
+    const L = 46, R = two ? 92 : 86, T = 28, B = 26, n = MC.f.length, fMax = MC.f[n - 1];
+    box.innerHTML = "";
+    const s = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, height: H, role: "img",
+      "aria-label": "GPU memory and stored graph tokens over the longest LVOSv2 video for SAM 3, MEMOIR, and MEMOIR without budgets" }, box);
+    const panels = MEM_PANELS.map((P, pi) => {
+      const ox = two ? pi * (pw + gap) : 0, oy = two ? 0 : pi * (ph + 24);
+      const x0 = ox + L, x1 = ox + pw - R, y0 = oy + T, y1 = oy + ph - B;
+      const X = (f) => x0 + (f / fMax) * (x1 - x0);
+      const lg = (v) => Math.log10(Math.max(P.lo, v));
+      const Y = (v) => y1 - (lg(v) - lg(P.lo)) / (lg(P.hi) - lg(P.lo)) * (y1 - y0);
+      const g = svgEl("g", {}, s);
+      text(g, ox, oy + 8, P.title, "row-l");
+      P.ticks.forEach((v) => {
+        svgEl("line", { x1: x0, x2: x1, y1: Y(v), y2: Y(v), class: "grid" }, g);
+        text(g, x0 - 6, Y(v), P.tick(v), "axis-t", "end");
+      });
+      (x1 - x0 > 320 ? [0, 500, 1000, 1500, 2000] : [0, 1000, 2000]).forEach((f) => text(g, X(f), y1 + 14, String(f), "axis-t", "middle"));
+      if (P.key === "tok") text(g, x1 + 6, y1 + 14, "frame", "axis-t");   // GPU panel: SAM 3's end label sits there
+      if (P.key === "tok") {
+        svgEl("line", { x1: X(CAP_FRAME), x2: X(CAP_FRAME), y1: y0, y2: y1, stroke: "#b9b2a6", "stroke-dasharray": "2 3" }, g);
+        text(g, X(CAP_FRAME) + 5, y0 + 6, "node cap reached", "axis-t");
+      }
+      const ends = [];
+      P.series.forEach(([k, c, name]) => {
+        const v = MC[P.key][k];
+        let d = "";
+        for (let i = 0; i < n; i++) d += (i ? "L" : "M") + X(MC.f[i]).toFixed(1) + " " + Y(v[i]).toFixed(1);
+        svgEl("path", { d, fill: "none", stroke: C[c], "stroke-width": k === "m" ? 2.2 : 2, "stroke-linejoin": "round",
+          "stroke-dasharray": k === "s" ? "5 4" : "none" }, g);
+        ends.push({ y: Y(v[n - 1]), str: P.fmt(v[n - 1]), name });
+      });
+      ends.sort((a, b) => a.y - b.y);                           // direct end labels, nudged apart
+      for (let i = 1; i < ends.length; i++) if (ends[i].y - ends[i - 1].y < 26) ends[i].y = ends[i - 1].y + 26;
+      ends.forEach((e) => { text(g, x1 + 6, e.y - 6, e.str, "val"); text(g, x1 + 6, e.y + 8, e.name, "axis-t"); });
+      const cross = svgEl("line", { y1: y0, y2: y1, stroke: "rgba(40,36,32,.45)", visibility: "hidden" }, g);
+      const dots = P.series.map(([k, c]) => svgEl("circle", { r: 4, fill: C[c], stroke: "#fff", "stroke-width": 2, visibility: "hidden" }, g));
+      const hit = svgEl("rect", { x: x0, y: y0, width: x1 - x0, height: y1 - y0, fill: "transparent" }, g);
+      return { P, X, Y, x0, x1, cross, dots, hit };
+    });
+    const show = (i, ev) => {
+      panels.forEach(({ P, X, Y, cross, dots }) => {
+        const x = X(MC.f[i]);
+        cross.setAttribute("x1", x); cross.setAttribute("x2", x); cross.setAttribute("visibility", "visible");
+        P.series.forEach(([k], j) => { dots[j].setAttribute("cx", x); dots[j].setAttribute("cy", Y(MC[P.key][k][i])); dots[j].setAttribute("visibility", "visible"); });
+      });
+      showTip(`<b>Frame ${MC.f[i]}</b> · GPU memory, graph tokens<br>` +
+        `${key(C.ours)}MEMOIR <b>${gbs(MC.gpu.m[i])}</b> · ${compact(MC.tok.m[i])}<br>` +
+        `${key(C.sam3)}SAM&nbsp;3 <b>${gbs(MC.gpu.s[i])}</b><br>` +
+        `${key(C.variant)}No budgets <b>${gbs(MC.gpu.n[i])}</b> · ${compact(MC.tok.n[i])}`, ev);
+    };
+    const hide = () => { panels.forEach(({ cross, dots }) => [cross, ...dots].forEach((e) => e.setAttribute("visibility", "hidden"))); hideTip(); };
+    panels.forEach(({ hit, x0, x1 }) => {
+      hit.addEventListener("pointermove", (ev) => {
+        const r = hit.getBoundingClientRect(), f = fMax * Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width));
+        let i = 0; while (i < n - 1 && MC.f[i + 1] <= f) i++;
+        show(i, ev);
+      });
+      hit.addEventListener("pointerleave", hide);
+    });
+    const rows = [0, 67, 250, 500, 1000, 1500, 2000, fMax].map((f) => MC.f.reduce((b, x, i) => Math.abs(x - f) < Math.abs(MC.f[b] - f) ? i : b, 0));
+    $("#table-chart-mem").innerHTML = tableHTML(["Frame", "GPU, SAM 3", "GPU, MEMOIR", "GPU, no budgets", "Graph tokens, MEMOIR", "Graph tokens, no budgets"],
+      rows.map((i) => [MC.f[i], gbs(MC.gpu.s[i]), gbs(MC.gpu.m[i]), gbs(MC.gpu.n[i]), compact(MC.tok.m[i]), compact(MC.tok.n[i])]));
+  }
+
+  const charts = { "chart-split": drawSplit, "chart-gain": drawGain, "chart-abl": drawAbl, "chart-mem": drawMem };
   bindSeg($("#seg-split"), drawSplit);
+  bindSeg($("#seg-base"), () => {            // results table: MEMOIR on SAM 3 (Table 1) or on SAM 2.1 (Table 11)
+    const k = segValue($("#seg-base"));
+    $("#tb-sam3").hidden = k !== "sam3";
+    $("#tb-sam21").hidden = $("#note-sam21").hidden = k !== "sam21";
+  });
   bindSeg($("#seg-gain"), drawGain);
   bindSeg($("#seg-abl-bench"), drawAbl);
   bindSeg($("#seg-abl-metric"), drawAbl);
