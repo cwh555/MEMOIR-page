@@ -112,17 +112,34 @@ figcaption { color: var(--ink-2); font-size: .93rem; margin-top: 12px; line-heig
 }
 
 /* ---------- method ---------- */
-.steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-top: 22px; }
-.step { padding: 20px; border: 1px solid var(--line); border-radius: var(--radius); background: #fff; }
+.steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-top: 12px; }
+/* Method carousel: slides share one grid cell and cross-fade; JS animates the block's height to the active
+   slide's height. */
+.mcar-view { display: grid; margin-top: 8px; overflow: hidden; transition: height .3s ease; }
+.mcar-slide { grid-area: 1 / 1; align-self: start; transition: opacity .25s ease, visibility .25s; }
+.mcar-slide:not(.on) { opacity: 0; visibility: hidden; }
+.mcar-slide .method-row { margin-top: 0; }
+.mcar-dots { display: flex; justify-content: center; gap: 2px; margin-top: 14px; }
+.mcar-dots button { width: 22px; height: 22px; padding: 0; border: 0; background: none; cursor: pointer; display: grid; place-items: center; }
+.mcar-dots button::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--line-2); transition: background .2s, transform .2s; }
+.mcar-dots button:hover::before { background: var(--ink-3); }
+.mcar-dots button[aria-selected="true"]::before { background: var(--orange); transform: scale(1.25); }
+.step {
+  padding: 20px; border: 1px solid var(--line); border-radius: var(--radius); background: #fff;
+  font: inherit; color: inherit; text-align: left; cursor: pointer; width: 100%;
+  display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start;
+  transition: border-color .15s, box-shadow .15s, transform .15s;
+}
+.step:hover { border-color: var(--orange-l); transform: translateY(-2px); }
+.step[aria-selected="true"] { border-color: var(--orange-l); background: linear-gradient(180deg, var(--peach), #fff 75%); box-shadow: var(--shadow); }
+.step[aria-selected="true"] .step-num { background: var(--orange); }
 .step h3 { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .step .abbr { font: 500 .7rem/1 "JetBrains Mono", monospace; color: var(--ink-3); padding: 3px 6px; border-radius: 6px; background: var(--paper); border: 1px solid var(--line); }
 .step p { margin: 0; font-size: .95rem; color: var(--ink-2); line-height: 1.55; }
-.step.accent { border-color: var(--orange-l); background: linear-gradient(180deg, var(--peach), #fff 75%); }
 .step-num {
   width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: .85rem;
   color: #fff; background: var(--green); margin-bottom: 10px;
 }
-.step.accent .step-num { background: var(--orange); }
 .method-row { display: grid; grid-template-columns: 1.65fr 1fr; gap: 18px; margin-top: 18px; align-items: stretch; }
 .bound-card { border: 1px solid var(--line); border-radius: var(--radius); background: var(--paper); padding: 20px 22px; display: flex; flex-direction: column; }
 .bound-card .note:first-of-type { margin-top: 0; }
@@ -312,6 +329,7 @@ td sup { color: var(--ink-3); }
   .figure.framed { padding: 8px; }
 }
 @media (prefers-reduced-motion: reduce) {
+  .mcar-view, .mcar-slide { transition: none; }
   html { scroll-behavior: auto; }
   * { transition: none !important; }
 }

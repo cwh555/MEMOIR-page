@@ -86,6 +86,52 @@
   }
   const segValue = (seg) => (seg.querySelector("button.on") || seg.querySelector("button")).dataset.k;
 
+  /* ======================================================= METHOD CAROUSEL */
+  (() => {
+    const car = $("#mcar");
+    if (!car) return;
+    const SLIDE_OF = [0, 1, 2, 1];          // step -> slide: SGM (1) and BAM (3) share the memory figure
+    const slides = $$(".mcar-slide", car), dots = $$(".mcar-dots [data-go]", car), steps = $$(".steps [data-go]", car);
+    let cur = 0;
+    function go(i, focusIn) {
+      cur = (i + 4) % 4;
+      slides.forEach((s) => {
+        const on = +s.dataset.slide === SLIDE_OF[cur];
+        s.hidden = false;
+        s.classList.toggle("on", on);
+        s.setAttribute("aria-hidden", String(!on));
+        s.inert = !on;
+      });
+      fit();
+      [dots, steps].forEach((list) => list.forEach((b) => {
+        const on = +b.dataset.go === cur;
+        b.setAttribute("aria-selected", String(on));
+        b.tabIndex = on ? 0 : -1;
+        if (on && focusIn === list) b.focus();
+      }));
+    }
+    car.addEventListener("click", (e) => { const b = e.target.closest("[data-go]"); if (b) go(+b.dataset.go); });
+    [dots, steps].forEach((list) => list.forEach((b) => b.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowRight" || e.key === "ArrowLeft") { go(cur + (e.key === "ArrowRight" ? 1 : -1), list); e.preventDefault(); }
+    })));
+    const view = $(".mcar-view", car);
+    function fit() {                         // height of the active slide (animated by CSS)
+      const s = slides.find((x) => +x.dataset.slide === SLIDE_OF[cur]);
+      if (s) view.style.height = s.offsetHeight + "px";
+    }
+    if ("ResizeObserver" in window) { const ro = new ResizeObserver(fit); slides.forEach((s) => ro.observe(s)); }
+    else addEventListener("resize", fit);
+    // swipe on touch screens
+    let x0 = null;
+    view.addEventListener("touchstart", (e) => { x0 = e.touches[0].clientX; }, { passive: true });
+    view.addEventListener("touchend", (e) => {
+      if (x0 == null) return;
+      const dx = e.changedTouches[0].clientX - x0; x0 = null;
+      if (Math.abs(dx) > 50) go(cur + (dx < 0 ? 1 : -1));
+    });
+    go(0);
+  })();
+
   /* =========================================================== VIDEO PLAYER */
   const clips = window.MEMOIR_CLIPS || [];
   const player = $("#player"), stage = $(".stage", player), video = $("video", stage);
