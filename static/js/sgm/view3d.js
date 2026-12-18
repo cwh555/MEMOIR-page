@@ -1,15 +1,24 @@
-// 3D view of the Semantic Graph Memory: frames stacked along a time axis, nodes at region centroids.
+// 3D view of the Structured Graph Memory: frames stacked along a time axis, nodes at region centroids.
 // The app sets target sizes / colours / opacities; this module only draws and animates towards them.
+// Rendering is on demand: a frame is drawn only when something changed, and frames keep coming only while
+// a transition, a camera move, a layout change or orbit damping is in progress.
 import * as THREE from "../vendor/three.module.min.js";
 import { OrbitControls } from "../vendor/OrbitControls.js";
 
-export const GEO = { DX: 0.2, PW: 3.2, PH: 1.8, ANCHOR_GAP: 1.4 };
+export const GEO = { PW: 3.2, PH: 1.8, ANCHOR_GAP: 1.4, LENGTH: 21 };   // PW / PH follow the video aspect
 const BG = 0xfaf8f4;
 
-const lin = (hex) => new THREE.Color(hex);           // sRGB hex -> linear working colour
+// mark only the first n items of an attribute for upload (the rest of the buffer is outside the draw range)
+function upload(attr, n) {
+  if (n <= 0) return;                   // nothing drawn from it
+  attr.clearUpdateRanges();
+  attr.addUpdateRange(0, n * attr.itemSize);
+  attr.needsUpdate = true;
+}
 
 export function createView(host, opts) {
   const reduce = opts.reducedMotion;
+  const index = opts.index;
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: "high-performance" });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setClearColor(BG, 1);
@@ -21,7 +30,7 @@ export function createView(host, opts) {
   host.appendChild(labelsEl);
 
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(32, 1, 0.05, 400);
+  const camera = new THREE.PerspectiveCamera(32, 1, 0.05, 600);
   scene.add(new THREE.HemisphereLight(0xffffff, 0xd9d2c6, 2.1));
   const sun = new THREE.DirectionalLight(0xffffff, 1.3);
   sun.position.set(4, 8, 6);
@@ -31,117 +40,182 @@ export function createView(host, opts) {
   controls.enableDamping = !reduce;
   controls.dampingFactor = 0.12;
   controls.screenSpacePanning = true;
-  controls.minDistance = 1.2;
-  controls.maxDistance = 90;
+  controls.minDistance = 0.8;
+  controls.maxDistance = 220;
   controls.zoomSpeed = 0.9;
 
-  let nFrames = 0, X0 = 0;
-  const X = (f) => f * GEO.DX - X0;              // time axis, centred
-  const YofCy = (cy) => (0.5 - cy) * GEO.PH;      // image rows grow downwards
-  const ZofCx = (cx) => (0.5 - cx) * GEO.PW;      // seen from +X, screen-right is -Z
+  // ----------------------------------------------------------------- layout (time spacing, node spread)
+  const nFrames = index.num_frames;
+  {
+    const ar = index.hw[1] / index.hw[0];         // width / height
+    if (ar >= 1) { GEO.PW = 3.2; GEO.PH = 3.2 / ar; } else { GEO.PH = 3.2; GEO.PW = 3.2 * ar; }
+  }
+  const baseDX = Math.min(0.2, Math.max(0.03, GEO.LENGTH / Math.max(1, nFrames - 1)));
+  const lay = { time: 1, spread: 1, images: 1 }, layT = { time: 1, spread: 1, images: 1 };
+  let DX = baseDX, SP = 1, X0 = ((nFrames - 1) * DX) / 2;
+  const X = (f) => f * DX - X0;                     // time axis, centred
+  const AX = () => X(0) - GEO.ANCHOR_GAP * Math.max(1, SP);
+  const YofCy = (cy) => (0.5 - cy) * GEO.PH * SP;   // image rows grow downwards
+  const ZofCx = (cx) => (0.5 - cx) * GEO.PW * SP;   // seen from +X, screen-right is -Z
+  const applyLay = () => { DX = baseDX * lay.time; SP = lay.spread; X0 = ((nFrames - 1) * DX) / 2; };
+  const rect = (x, s) => {                          // 8 points (4 segments) of a frame rectangle at x
+    const h = (GEO.PH / 2) * s, w = (GEO.PW / 2) * s;
+    return [[x, h, w], [x, h, -w], [x, h, -w], [x, -h, -w], [x, -h, -w], [x, -h, w], [x, -h, w], [x, h, w]];
+  };
 
-  // ----------------------------------------------------------------- frame planes (one mesh)
-  let planes = null, planeCol = null, planeAlphaCur = null, planeAlphaTgt = null;
-  let outlines = null;
+  // ----------------------------------------------------------------- frame planes (one mesh, LOD)
+  // Only every `stride`-th frame has a thumbnail in the atlas; the others are drawn as faint outlines
+  // by the app (planeAlpha of an untextured frame is ignored).
+  const A = index.atlas;
+  const stride = A.stride || 1, tiles = A.tiles || nFrames;
+  const hasTex = new Uint8Array(nFrames);
+  for (let f = 0; f < nFrames; f += stride) if (f / stride < tiles) hasTex[f] = 1;
+  const planePos = new Float32Array(nFrames * 4 * 3), planeUV = new Float32Array(nFrames * 4 * 2);
+  const planeCol = new Float32Array(nFrames * 4 * 4).fill(1);
+  const planeAlphaCur = new Float32Array(nFrames), planeAlphaTgt = new Float32Array(nFrames);
   let atlasTex = null;
-
-  function buildPlanes(index) {
-    nFrames = index.num_frames;
-    X0 = ((nFrames - 1) * GEO.DX) / 2;
-    const A = index.atlas;
-    const pos = new Float32Array(nFrames * 4 * 3), uv = new Float32Array(nFrames * 4 * 2);
+  const planeGeo = new THREE.BufferGeometry();
+  {
     const idx = new Uint32Array(nFrames * 6);
-    planeCol = new Float32Array(nFrames * 4 * 4).fill(1);
-    planeAlphaCur = new Float32Array(nFrames);
-    planeAlphaTgt = new Float32Array(nFrames);
-    const h = GEO.PH / 2, w = GEO.PW / 2;
     for (let f = 0; f < nFrames; f++) {
-      const x = X(f);
-      const c = f % A.cols, r = Math.floor(f / A.cols);
+      const ti = hasTex[f] ? f / stride : 0;
+      const c = ti % A.cols, r = Math.floor(ti / A.cols);
       const u0 = (c * A.tw + 0.5) / A.w, u1 = ((c + 1) * A.tw - 0.5) / A.w;
       const v0 = 1 - (r * A.th + 0.5) / A.h, v1 = 1 - ((r + 1) * A.th - 0.5) / A.h;
-      // image corners: left-top, right-top, right-bottom, left-bottom
-      const P = [[x, h, w], [x, h, -w], [x, -h, -w], [x, -h, w]];
-      const U = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]];
-      for (let k = 0; k < 4; k++) {
-        pos.set(P[k], (f * 4 + k) * 3);
-        uv.set(U[k], (f * 4 + k) * 2);
-        planeCol[(f * 4 + k) * 4 + 3] = 0;
-      }
+      planeUV.set([u0, v0, u1, v0, u1, v1, u0, v1], f * 8);
+      for (let k = 0; k < 4; k++) planeCol[(f * 4 + k) * 4 + 3] = 0;
       idx.set([f * 4, f * 4 + 1, f * 4 + 2, f * 4, f * 4 + 2, f * 4 + 3], f * 6);
     }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-    g.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
-    g.setAttribute("color", new THREE.BufferAttribute(planeCol, 4).setUsage(THREE.DynamicDrawUsage));
-    g.setIndex(new THREE.BufferAttribute(idx, 1));
-    const m = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, side: THREE.DoubleSide,
-                                            depthWrite: false, color: 0xffffff });
-    planes = new THREE.Mesh(g, m);
-    planes.renderOrder = 0;
-    scene.add(planes);
-    new THREE.TextureLoader().load(opts.atlasUrl, (tex) => {
-      tex.colorSpace = THREE.SRGBColorSpace;
-      tex.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
-      atlasTex = tex;
-      m.map = tex;
-      m.needsUpdate = true;
-      kick();
-    });
-    // outlines (rebuilt on demand)
-    const og = new THREE.BufferGeometry();
-    outlines = new THREE.LineSegments(og, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false }));
-    outlines.renderOrder = 1;
-    scene.add(outlines);
-    // anchor bank outline (static)
-    const ax = X(0) - GEO.ANCHOR_GAP;
-    const ag = new THREE.BufferGeometry().setFromPoints([
-      [ax, h, w], [ax, h, -w], [ax, h, -w], [ax, -h, -w], [ax, -h, -w], [ax, -h, w], [ax, -h, w], [ax, h, w],
-    ].map((p) => new THREE.Vector3(...p)));
-    const al = new THREE.LineSegments(ag, new THREE.LineDashedMaterial({ color: 0x1f4ea8, dashSize: 0.08, gapSize: 0.06, transparent: true, opacity: 0.45 }));
-    al.computeLineDistances();
-    scene.add(al);
-    // time axis
-    const tg = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(X(0) - 0.1, -h - 0.12, w), new THREE.Vector3(X(nFrames - 1) + 0.25, -h - 0.12, w)]);
-    scene.add(new THREE.Line(tg, new THREE.LineBasicMaterial({ color: 0x9a948a })));
-    buildLabels();
+    planeGeo.setAttribute("position", new THREE.BufferAttribute(planePos, 3).setUsage(THREE.DynamicDrawUsage));
+    planeGeo.setAttribute("uv", new THREE.BufferAttribute(planeUV, 2));
+    planeGeo.setAttribute("color", new THREE.BufferAttribute(planeCol, 4).setUsage(THREE.DynamicDrawUsage));
+    planeGeo.setIndex(new THREE.BufferAttribute(idx, 1));
+  }
+  // a 1x1 placeholder keeps the shader variant fixed until the real textures arrive (no recompiling later)
+  const blank = new THREE.DataTexture(new Uint8Array([250, 248, 244, 255]), 1, 1);
+  blank.needsUpdate = true;
+  const planeMat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, side: THREE.DoubleSide, depthWrite: false, map: blank });
+  const planes = new THREE.Mesh(planeGeo, planeMat);
+  planes.renderOrder = 0;
+  planes.frustumCulled = false;
+  scene.add(planes);
+  new THREE.TextureLoader().load(opts.atlasUrl, (tex) => {
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+    atlasTex = tex;
+    planeMat.map = tex;
+    kick();
+  });
+  // the frame shown in the 2D panel, drawn at full resolution on its plane
+  const fpMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.92, side: THREE.DoubleSide, depthWrite: false, map: blank });
+  const focusPlane = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), fpMat);
+  focusPlane.rotation.y = Math.PI / 2;
+  focusPlane.visible = false;
+  focusPlane.renderOrder = 1;
+  scene.add(focusPlane);
+  let fpF = -1, fpImg = null, fpTex = null;
+  function layoutFocus() {
+    if (fpF < 0) return;
+    focusPlane.position.set(X(fpF), 0, 0);
+    focusPlane.scale.set(GEO.PW * SP, GEO.PH * SP, 1);
+  }
+  function setFocusImage(f, img) {
+    const ok = f != null && img && img.complete && img.naturalWidth;
+    if (!ok) { if (focusPlane.visible) { focusPlane.visible = false; kick(); } return; }
+    if (f === fpF && img === fpImg && focusPlane.visible) return;
+    if (img !== fpImg) {
+      if (fpTex) fpTex.dispose();
+      fpTex = new THREE.Texture(img);
+      fpTex.colorSpace = THREE.SRGBColorSpace;
+      fpTex.needsUpdate = true;
+      fpMat.map = fpTex;
+      fpImg = img;
+    }
+    fpF = f;
+    layoutFocus();
+    focusPlane.visible = true;
+    kick();
+  }
+  function layoutPlanes() {
+    const h = (GEO.PH / 2) * SP, w = (GEO.PW / 2) * SP;
+    for (let f = 0; f < nFrames; f++) {
+      const x = X(f);
+      planePos.set([x, h, w, x, h, -w, x, -h, -w, x, -h, w], f * 12);
+    }
+    planeGeo.attributes.position.needsUpdate = true;
+  }
+  function writePlaneAlpha() {
+    for (let f = 0; f < nFrames; f++) {
+      const a = hasTex[f] ? planeAlphaCur[f] * lay.images : 0;
+      for (let k = 0; k < 4; k++) planeCol[(f * 4 + k) * 4 + 3] = a;
+    }
+    planeGeo.attributes.color.needsUpdate = true;
   }
 
-  function setOutlines(list) {          // [[frame, hex, alpha, inset?]]
-    const n = list.length;
+  const outlines = new THREE.LineSegments(new THREE.BufferGeometry(),
+    new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false }));
+  outlines.renderOrder = 1;
+  outlines.frustumCulled = false;
+  scene.add(outlines);
+  let outlineList = [];
+  function buildOutlines() {
+    const n = outlineList.length;
     const pos = new Float32Array(n * 8 * 3), col = new Float32Array(n * 8 * 4);
-    const h = GEO.PH / 2, w = GEO.PW / 2;
     const tmp = new THREE.Color();
-    list.forEach(([f, hex, a], i) => {
-      const x = f === "anchor" ? X(0) - GEO.ANCHOR_GAP : X(f);
-      const P = [[x, h, w], [x, h, -w], [x, h, -w], [x, -h, -w], [x, -h, -w], [x, -h, w], [x, -h, w], [x, h, w]];
+    for (let i = 0; i < n; i++) {
+      const [f, hex, a, s] = outlineList[i];
+      const P = rect(f === "anchor" ? AX() : X(f), SP * (s || 1));
       tmp.set(hex);
       for (let k = 0; k < 8; k++) {
         pos.set(P[k], (i * 8 + k) * 3);
         col.set([tmp.r, tmp.g, tmp.b, a], (i * 8 + k) * 4);
       }
-    });
+    }
     outlines.geometry.dispose();
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
     g.setAttribute("color", new THREE.BufferAttribute(col, 4));
     outlines.geometry = g;
-    kick();
+  }
+  // anchor bank (dashed) and time axis
+  const anchorBank = new THREE.LineSegments(new THREE.BufferGeometry(),
+    new THREE.LineDashedMaterial({ color: 0x1f4ea8, dashSize: 0.08, gapSize: 0.06, transparent: true, opacity: 0.45 }));
+  scene.add(anchorBank);
+  const axis = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x9a948a }));
+  scene.add(axis);
+  function layoutStatic() {
+    anchorBank.geometry.dispose();
+    anchorBank.geometry = new THREE.BufferGeometry().setFromPoints(rect(AX(), SP).map((p) => new THREE.Vector3(...p)));
+    anchorBank.computeLineDistances();
+    const h = (GEO.PH / 2) * SP, w = (GEO.PW / 2) * SP;
+    axis.geometry.dispose();
+    axis.geometry = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(X(0) - 0.1, -h - 0.12, w), new THREE.Vector3(X(nFrames - 1) + 0.25, -h - 0.12, w)]);
   }
 
-  // ----------------------------------------------------------------- nodes / edges / anchors (per run)
+  // ----------------------------------------------------------------- nodes / edges / halos / anchors / links
   let run = null, nodes = null, N = 0;
-  let sCur, sTgt, cCur, cTgt, nodePos;
+  let sCur, sTgt, cCur, cTgt, nodePos, slotNode;   // only visible nodes / edges are drawn (compacted each write)
   const edgeLayers = {};
-  let anchorsMesh = null, aN = 0;
-  let links = null;
+  let layers = [];
   const dummy = new THREE.Object3D();
   const nodeGeo = new THREE.IcosahedronGeometry(1, 1);
   const nodeMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
 
   function clearRun() {
     if (nodes) { scene.remove(nodes); nodes.dispose(); nodes = null; }
-    for (const k of Object.keys(edgeLayers)) { const L = edgeLayers[k]; scene.remove(L.obj); L.obj.geometry.dispose(); L.obj.material.dispose(); delete edgeLayers[k]; }
+    for (const k of Object.keys(edgeLayers)) {
+      const L = edgeLayers[k];
+      scene.remove(L.obj); L.obj.geometry.dispose(); L.obj.material.dispose();
+      delete edgeLayers[k];
+    }
+    layers = [];
+  }
+  function layoutNodes() {
+    for (let i = 0; i < N; i++) {
+      nodePos[i * 3] = X(run.nFrame[i]);
+      nodePos[i * 3 + 1] = YofCy(run.cy[i]);
+      nodePos[i * 3 + 2] = ZofCx(run.cx[i]);
+    }
   }
 
   function setRun(r) {
@@ -156,94 +230,180 @@ export function createView(host, opts) {
     sCur = new Float32Array(N); sTgt = new Float32Array(N);
     cCur = new Float32Array(N * 3).fill(0.8); cTgt = new Float32Array(N * 3).fill(0.8);
     nodePos = new Float32Array(N * 3);
-    for (let i = 0; i < N; i++) {
-      nodePos[i * 3] = X(r.nFrame[i]);
-      nodePos[i * 3 + 1] = YofCy(r.cy[i]);
-      nodePos[i * 3 + 2] = ZofCx(r.cx[i]);
-    }
-    writeNodes(true);
+    slotNode = new Int32Array(N);
+    layoutNodes();
+    writeNodes();
     scene.add(nodes);
-    layers = [];
-
     for (const [key, E] of Object.entries(r.edgeSets)) {
       const M = E.a.length;
-      const pos = new Float32Array(M * 6);
-      for (let j = 0; j < M; j++) {
-        pos.set(nodePos.subarray(E.a[j] * 3, E.a[j] * 3 + 3), j * 6);
-        pos.set(nodePos.subarray(E.b[j] * 3, E.b[j] * 3 + 3), j * 6 + 3);
-      }
-      const col = new Float32Array(M * 8);
       const g = new THREE.BufferGeometry();
-      g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+      g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(M * 6), 3).setUsage(THREE.DynamicDrawUsage));
+      const col = new Float32Array(M * 8);
       g.setAttribute("color", new THREE.BufferAttribute(col, 4).setUsage(THREE.DynamicDrawUsage));
+      // dashed layers: line distances kept in one preallocated attribute (computeLineDistances() would allocate
+      // a new GPU buffer on every call)
+      if (E.style !== "solid") g.setAttribute("lineDistance", new THREE.BufferAttribute(new Float32Array(M * 2), 1).setUsage(THREE.DynamicDrawUsage));
       const mat = E.style === "solid"
         ? new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false })
         : new THREE.LineDashedMaterial({ vertexColors: true, transparent: true, depthWrite: false,
                                          dashSize: E.style === "dash" ? 0.06 : 0.015, gapSize: E.style === "dash" ? 0.035 : 0.03 });
       const obj = new THREE.LineSegments(g, mat);
-      if (E.style !== "solid") obj.computeLineDistances();
       obj.frustumCulled = false;
       obj.renderOrder = 2;
       scene.add(obj);
-      edgeLayers[key] = { obj, col, M, aCur: new Float32Array(M), aTgt: new Float32Array(M), rgb: new Float32Array(M * 3), visible: true, recolor: true };
-      layers.push(edgeLayers[key]);
+      const L = { obj, col, M, a: E.a, b: E.b, style: E.style, aCur: new Float32Array(M), aTgt: new Float32Array(M),
+                  rgb: new Float32Array(M * 3), recolor: true };
+      writeEdges(L);
+      edgeLayers[key] = L;
+      layers.push(L);
     }
-
+    precompile();
     kick();
   }
+  // compile every shader program once, up front (halos, Anchors and links appear only later; compiling them
+  // on first use would stall playback on slow GPUs)
+  function precompile() {
+    halos.count = 1; anchorsMesh.count = 1;
+    const tmp = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false }));
+    scene.add(tmp);
+    const done = () => { scene.remove(tmp); tmp.geometry.dispose(); tmp.material.dispose(); halos.count = Math.min(H_MAX, haloList.length); anchorsMesh.count = aN; kick(); };
+    try {
+      if (renderer.compileAsync) renderer.compileAsync(scene, camera).then(done, done);
+      else { renderer.compile(scene, camera); done(); }
+    } catch (e) { done(); }
+  }
 
-  // Anchor markers: a short list set by the app (anchors touched at the current step)
+  // halos (seed rings): translucent shells around chosen nodes, [node, hex, size multiplier]
+  const H_MAX = 256;
+  const halos = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 2),
+    new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.32, depthWrite: false }), H_MAX);
+  halos.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(H_MAX * 3), 3);
+  halos.count = 0;
+  halos.frustumCulled = false;
+  halos.renderOrder = 4;
+  scene.add(halos);
+  let haloList = [];
+  function layoutHalos() {
+    const tmp = new THREE.Color();
+    halos.count = Math.min(H_MAX, haloList.length);
+    for (let k = 0; k < halos.count; k++) {
+      const [i, hex, mul] = haloList[k];
+      dummy.position.set(nodePos[i * 3], nodePos[i * 3 + 1], nodePos[i * 3 + 2]);
+      dummy.scale.setScalar(Math.max(0.06, sTgt[i] * (mul || 1.9)));
+      dummy.updateMatrix();
+      halos.setMatrixAt(k, dummy.matrix);
+      halos.setColorAt(k, tmp.set(hex));
+    }
+    halos.instanceMatrix.needsUpdate = true;
+    if (halos.instanceColor) halos.instanceColor.needsUpdate = true;
+  }
+
+  // Anchor markers: [cx, cy, scale] in image coordinates on the Anchor bank
   const A_MAX = 512;
-  anchorsMesh = new THREE.InstancedMesh(new THREE.OctahedronGeometry(1, 0), new THREE.MeshLambertMaterial({ color: 0x1f4ea8 }), A_MAX);
+  const anchorsMesh = new THREE.InstancedMesh(new THREE.OctahedronGeometry(1, 0), new THREE.MeshLambertMaterial({ color: 0x1f4ea8 }), A_MAX);
   anchorsMesh.count = 0;
   anchorsMesh.frustumCulled = false;
   anchorsMesh.renderOrder = 3;
   scene.add(anchorsMesh);
-  let anchorList = [];
-  function anchorPos(i) {
-    const a = anchorList[i];
-    return [X(0) - GEO.ANCHOR_GAP, YofCy(a[1]), ZofCx(a[0])];
-  }
-  function setAnchors(list) {
-    anchorList = list.slice(0, A_MAX);
-    aN = anchorList.length;
+  let anchorList = [], aN = 0;
+  const anchorPos = (i) => { const a = anchorList[i]; return [AX(), YofCy(a[1]), ZofCx(a[0])]; };
+  function layoutAnchors() {
+    aN = Math.min(A_MAX, anchorList.length);
     anchorsMesh.count = aN;
     for (let i = 0; i < aN; i++) {
       const [x, y, z] = anchorPos(i);
       dummy.position.set(x, y, z);
-      dummy.rotation.set(0, 0, 0);
       dummy.scale.setScalar(anchorList[i][2]);
       dummy.updateMatrix();
       anchorsMesh.setMatrixAt(i, dummy.matrix);
     }
     anchorsMesh.instanceMatrix.needsUpdate = true;
-    anchorsMesh.computeBoundingSphere();
+    anchorsMesh.boundingSphere = null;
   }
 
-  function writeNodes(all) {
+  // links: [refA, refB, hex, alpha]; ref = node index, or {a: k} for the k-th Anchor marker
+  let links = null, linkList = [];
+  const refPos = (r) => (typeof r === "number" ? [nodePos[r * 3], nodePos[r * 3 + 1], nodePos[r * 3 + 2]] : anchorPos(r.a));
+  function buildLinks() {
+    if (links) { scene.remove(links); links.geometry.dispose(); links.material.dispose(); links = null; }
+    const list = linkList.filter((l) => (typeof l[0] === "number" || l[0].a < aN) && (typeof l[1] === "number" || l[1].a < aN));
+    if (!list.length || !nodePos) return;
+    const pos = new Float32Array(list.length * 6), col = new Float32Array(list.length * 8);
+    const tmp = new THREE.Color();
+    list.forEach(([ra, rb, hex, a], i) => {
+      pos.set(refPos(ra), i * 6);
+      pos.set(refPos(rb), i * 6 + 3);
+      tmp.set(hex);
+      col.set([tmp.r, tmp.g, tmp.b, a, tmp.r, tmp.g, tmp.b, a], i * 8);
+    });
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    g.setAttribute("color", new THREE.BufferAttribute(col, 4));
+    links = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false }));
+    links.renderOrder = 4;
+    links.frustumCulled = false;
+    scene.add(links);
+  }
+
+  function writeNodes() {
+    const ic = nodes.instanceColor.array;
+    let n = 0;
     for (let i = 0; i < N; i++) {
-      const s = Math.max(sCur[i], 1e-4);
+      const s = sCur[i];
+      if (s < 1e-3) continue;
       dummy.position.set(nodePos[i * 3], nodePos[i * 3 + 1], nodePos[i * 3 + 2]);
       dummy.scale.setScalar(s);
       dummy.updateMatrix();
-      nodes.setMatrixAt(i, dummy.matrix);
+      nodes.setMatrixAt(n, dummy.matrix);
+      ic[n * 3] = cCur[i * 3]; ic[n * 3 + 1] = cCur[i * 3 + 1]; ic[n * 3 + 2] = cCur[i * 3 + 2];
+      slotNode[n++] = i;
     }
-    nodes.instanceColor.array.set(cCur);
-    nodes.instanceMatrix.needsUpdate = true;
-    nodes.instanceColor.needsUpdate = true;
-    if (all) nodes.computeBoundingSphere?.();
+    nodes.count = n;
+    nodes.boundingSphere = null;        // recomputed lazily when picking
+    upload(nodes.instanceMatrix, n);
+    upload(nodes.instanceColor, n);
+  }
+  function writeEdges(L) {           // only edges with visible alpha go into the draw range
+    const { col, aCur: al, rgb, M, a, b } = L;
+    const pos = L.obj.geometry.attributes.position.array;
+    const ld = L.obj.geometry.attributes.lineDistance ? L.obj.geometry.attributes.lineDistance.array : null;
+    let n = 0;
+    for (let j = 0; j < M; j++) {
+      const x = al[j];
+      if (x < 0.004) continue;
+      const p = a[j] * 3, q = b[j] * 3, o = n * 6, c = n * 8;
+      pos[o] = nodePos[p]; pos[o + 1] = nodePos[p + 1]; pos[o + 2] = nodePos[p + 2];
+      pos[o + 3] = nodePos[q]; pos[o + 4] = nodePos[q + 1]; pos[o + 5] = nodePos[q + 2];
+      col[c] = col[c + 4] = rgb[j * 3];
+      col[c + 1] = col[c + 5] = rgb[j * 3 + 1];
+      col[c + 2] = col[c + 6] = rgb[j * 3 + 2];
+      col[c + 3] = col[c + 7] = x;
+      if (ld) { ld[n * 2] = 0; ld[n * 2 + 1] = Math.hypot(pos[o + 3] - pos[o], pos[o + 4] - pos[o + 1], pos[o + 5] - pos[o + 2]); }
+      n++;
+    }
+    L.obj.geometry.setDrawRange(0, n * 2);
+    upload(L.obj.geometry.attributes.position, n * 2);
+    upload(L.obj.geometry.attributes.color, n * 2);
+    if (ld) upload(L.obj.geometry.attributes.lineDistance, n * 2);
   }
 
-  function writeEdges(L) {
-    const { col, aCur: a, rgb, M } = L;
-    for (let j = 0; j < M; j++) {
-      const o = j * 8, al = a[j];
-      col[o] = col[o + 4] = rgb[j * 3];
-      col[o + 1] = col[o + 5] = rgb[j * 3 + 1];
-      col[o + 2] = col[o + 6] = rgb[j * 3 + 2];
-      col[o + 3] = col[o + 7] = al;
+  // everything that depends on the layout parameters
+  function relayout() {
+    applyLay();
+    layoutPlanes();
+    layoutFocus();
+    writePlaneAlpha();
+    buildOutlines();
+    layoutStatic();
+    if (run) {
+      layoutNodes();
+      writeNodes();
+      for (const L of layers) writeEdges(L);
     }
-    L.obj.geometry.attributes.color.needsUpdate = true;
+    layoutHalos();
+    layoutAnchors();
+    buildLinks();
+    buildLabels();
   }
 
   // state from the app ------------------------------------------------------------
@@ -257,70 +417,66 @@ export function createView(host, opts) {
       L.rgb.set(e.rgb);
       L.recolor = true;
     }
-    setAnchors(st.anchors || []);
     if (st.planeAlpha) planeAlphaTgt.set(st.planeAlpha);
-    if (st.outlines) setOutlines(st.outlines);
-    setLinks(st.links || []);
+    if (st.outlines) { outlineList = st.outlines; buildOutlines(); }
+    anchorList = st.anchors || [];
+    layoutAnchors();
+    haloList = st.halos || [];
+    layoutHalos();
+    linkList = st.links || [];
+    buildLinks();
     nowFrame = st.nowFrame ?? nowFrame;
     if (instant || reduce) snap();
     animating = true;
     kick();
   }
-
   function snap() {
     sCur.set(sTgt); cCur.set(cTgt);
-    for (const L of Object.values(edgeLayers)) L.aCur.set(L.aTgt);
+    for (const L of layers) L.aCur.set(L.aTgt);
     planeAlphaCur.set(planeAlphaTgt);
   }
-
-  function setLinks(list) {       // [[x1,y1,z1,x2,y2,z2], hex, alpha]
-    if (links) { scene.remove(links); links.geometry.dispose(); links.material.dispose(); links = null; }
-    if (!list.length) return;
-    const pos = new Float32Array(list.length * 6), col = new Float32Array(list.length * 8);
-    const tmp = new THREE.Color();
-    list.forEach(([p, hex, a], i) => {
-      pos.set(p, i * 6);
-      tmp.set(hex);
-      col.set([tmp.r, tmp.g, tmp.b, a, tmp.r, tmp.g, tmp.b, a], i * 8);
-    });
-    const g = new THREE.BufferGeometry();
-    g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-    g.setAttribute("color", new THREE.BufferAttribute(col, 4));
-    links = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false }));
-    links.renderOrder = 4;
-    scene.add(links);
+  function setLayout(p, instant) {
+    Object.assign(layT, p);
+    if (instant || reduce) { Object.assign(lay, layT); relayout(); kick(); return; }
+    layAnim = true;
+    kick();
   }
-
   function setLayerVisible(key, on) {
     const L = edgeLayers[key];
     if (L) { L.obj.visible = on; kick(); }
   }
 
   // ----------------------------------------------------------------- labels (HTML overlay)
-  let labelEls = [], nowFrame = null, nowEl = null;
+  // label positions are functions of the layout, so a layout change only re-projects them;
+  // the DOM is rebuilt only when the tick spacing changes
+  let labelEls = [], labelStep = 0, nowFrame = null, nowEl = null, nowLabel = "";
+  const H = () => (GEO.PH / 2) * SP, W = () => (GEO.PW / 2) * SP;
   function buildLabels() {
-    labelsEl.innerHTML = "";
+    const want = Math.max(4, Math.min(11, Math.round(((nFrames - 1) * DX) / 2.4)));
+    const step = [5, 10, 15, 20, 25, 30, 50, 60, 100, 120, 150, 200, 250].find((s) => nFrames / s <= want) || 500;
+    if (step === labelStep) return;
+    labelStep = step;
+    labelsEl.textContent = "";
     labelEls = [];
-    const add = (txt, cls, p) => {
+    const add = (txt, cls, pf) => {
       const el = document.createElement("span");
       el.className = "sgm-lab " + (cls || "");
       el.textContent = txt;
       labelsEl.appendChild(el);
-      labelEls.push({ el, p: new THREE.Vector3(...p) });
-      return el;
+      labelEls.push({ el, pf });
     };
-    const h = GEO.PH / 2, w = GEO.PW / 2;
-    for (let f = 0; f < nFrames; f += 15) add(String(f), "tick", [X(f), -h - 0.12, w + 0.02]);
-    add("frame", "tick axis", [X(nFrames - 1) + 0.45, -h - 0.12, w]);
-    add("Anchor", "anchor", [X(0) - GEO.ANCHOR_GAP, h + 0.14, 0]);
+    for (let f = 0; f < nFrames; f += step) add(String(f), "tick", () => v3.set(X(f), -H() - 0.12, W() + 0.02));
+    add("frame", "tick axis", () => v3.set(X(nFrames - 1) + 0.45, -H() - 0.12, W()));
+    add("Anchor", "anchor", () => v3.set(AX(), H() + 0.14, 0));
     nowEl = document.createElement("span");
     nowEl.className = "sgm-lab now";
     labelsEl.appendChild(nowEl);
+    nowEl._tr = "";
   }
   const v3 = new THREE.Vector3();
   function placeLabels(wPx, hPx) {
     for (const L of labelEls) {
-      v3.copy(L.p).project(camera);
+      L.pf().project(camera);
       const vis = v3.z < 1 && v3.x > -1.1 && v3.x < 1.1 && v3.y > -1.1 && v3.y < 1.1;
       const d = vis ? "" : "none";
       if (L.d !== d) { L.el.style.display = d; L.d = d; }
@@ -330,49 +486,53 @@ export function createView(host, opts) {
       }
     }
     if (nowFrame != null && nowEl) {
-      v3.set(X(nowFrame), GEO.PH / 2 + 0.16, 0).project(camera);
+      v3.set(X(nowFrame), (GEO.PH / 2) * SP + 0.16, 0).project(camera);
       if (nowEl.textContent !== nowLabel) nowEl.textContent = nowLabel;
       const tr = `translate(${Math.round(((v3.x + 1) / 2) * wPx)}px, ${Math.round(((1 - v3.y) / 2) * hPx)}px)`;
       if (nowEl._tr !== tr) { nowEl.style.transform = tr; nowEl._tr = tr; }
     }
   }
-  let nowLabel = "";
-  function setNowLabel(s) { nowLabel = s; kick(); }
+  function setNowLabel(s) { if (s !== nowLabel) { nowLabel = s; kick(); } }
 
   // ----------------------------------------------------------------- camera
-  // Fit the whole stack (Anchor bank to newest frame) into the canvas, leaving room for the overlays.
-  let viewAngles = { phi: 44, el: 21 };
-  let fitLast = -1, userMoved = false, camAnim = null;
+  // fitTo(f0, f1): frame the planes f0..f1 (and the Anchor bank when f0 is 0) in the free area of the canvas
+  let fitKey = "", userMoved = false, camAnim = null;
   controls.addEventListener("start", () => { userMoved = true; camAnim = null; });
-  // fit [Anchor bank .. frame lastF]; animate unless instant / reduced motion
-  function fitTo(lastF, instant) {
-    lastF = Math.max(20, Math.min(nFrames - 1, lastF ?? nFrames - 1));
-    fitLast = lastF;
+  function fitTo(f0, f1, instant) {
+    f1 = Math.min(nFrames - 1, f1 ?? nFrames - 1);
+    f0 = Math.max(0, Math.min(f0 ?? 0, f1));
+    fitKey = f0 + ":" + f1 + ":" + lay.time + ":" + lay.spread;
     const from = { p: camera.position.clone(), t: controls.target.clone() };
-    resetView(lastF);
-    if (instant || reduce) return;
+    frame(f0, f1);
+    if (instant || reduce) { kick(); return; }
     const to = { p: camera.position.clone(), t: controls.target.clone() };
     camera.position.copy(from.p); controls.target.copy(from.t);
     camAnim = { from, to, t0: performance.now(), dur: 650 };
+    kick();
   }
-  function autoFit(lastF, instant) {
+  function autoFit(f0, f1, instant) {
     if (userMoved) return;
-    if (Math.abs((lastF ?? nFrames - 1) - fitLast) < 1) return;
-    fitTo(lastF, instant);
+    const k = f0 + ":" + f1 + ":" + layT.time + ":" + layT.spread;
+    if (k === fitKey) return;
+    fitTo(f0, f1, instant);
   }
-  function resetView(lastF) {
+  function frame(f0, f1) {
     const w = host.clientWidth || 800, hh = host.clientHeight || 450;
     const m = opts.margins ? opts.margins() : { top: 80, bottom: 90, side: 16 };
     const nx0 = -1 + (2 * m.side) / w, nx1 = 1 - (2 * m.side) / w;
     const ny0 = -1 + (2 * m.bottom) / hh, ny1 = 1 - (2 * m.top) / hh;
     const narrow = w / hh < 1.5;          // phones: look more along the time axis so the stack is shorter on screen
-    const phi = ((narrow ? 30 : viewAngles.phi) * Math.PI) / 180, el = ((narrow ? 24 : viewAngles.el) * Math.PI) / 180;
+    const phi = ((narrow ? 30 : 44) * Math.PI) / 180, el = ((narrow ? 24 : 21) * Math.PI) / 180;
     const dir = new THREE.Vector3(Math.cos(el) * Math.cos(phi), Math.sin(el), Math.cos(el) * Math.sin(phi)).normalize();
-    const h = GEO.PH / 2 + 0.2, z = GEO.PW / 2;
-    const xs = [X(0) - GEO.ANCHOR_GAP, X(lastF ?? nFrames - 1)];
+    // positions with the target layout (the camera moves while the layout animates)
+    const dx = baseDX * layT.time, sp = layT.spread, x0 = ((nFrames - 1) * dx) / 2;
+    const Xt = (f) => f * dx - x0;
+    const h = (GEO.PH / 2) * sp + 0.2, z = (GEO.PW / 2) * sp;
+    const xs = [Xt(f0), Xt(f1)];
+    if (f0 === 0) xs.push(Xt(0) - GEO.ANCHOR_GAP * Math.max(1, sp));
     const corners = [];
     for (const x of xs) for (const y of [-h, h]) for (const zz of [-z, z]) corners.push(new THREE.Vector3(x, y, zz));
-    const target = new THREE.Vector3(0, 0, 0);
+    const target = new THREE.Vector3((Xt(f0) + Xt(f1)) / 2, 0, 0);
     let d = 20;
     const p = new THREE.Vector3(), right = new THREE.Vector3(), up = new THREE.Vector3();
     camera.aspect = w / hh;
@@ -382,13 +542,13 @@ export function createView(host, opts) {
       camera.up.set(0, 1, 0);
       camera.lookAt(target);
       camera.updateMatrixWorld(true);
-      let x0 = 9, x1 = -9, y0 = 9, y1 = -9;
+      let x0n = 9, x1n = -9, y0n = 9, y1n = -9;
       for (const c of corners) {
         p.copy(c).project(camera);
-        x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y);
+        x0n = Math.min(x0n, p.x); x1n = Math.max(x1n, p.x); y0n = Math.min(y0n, p.y); y1n = Math.max(y1n, p.y);
       }
-      const sx = (x1 - x0) / (nx1 - nx0), sy = (y1 - y0) / (ny1 - ny0);
-      const dcx = (x0 + x1) / 2 - (nx0 + nx1) / 2, dcy = (y0 + y1) / 2 - (ny0 + ny1) / 2;
+      const sx = (x1n - x0n) / (nx1 - nx0), sy = (y1n - y0n) / (ny1 - ny0);
+      const dcx = (x0n + x1n) / 2 - (nx0 + nx1) / 2, dcy = (y0n + y1n) / 2 - (ny0 + ny1) / 2;
       const tv = Math.tan((camera.fov * Math.PI) / 360);
       right.setFromMatrixColumn(camera.matrixWorld, 0);
       up.setFromMatrixColumn(camera.matrixWorld, 1);
@@ -399,7 +559,6 @@ export function createView(host, opts) {
     controls.target.copy(target);
     camera.lookAt(target);
     controls.update();
-    kick();
   }
 
   // ----------------------------------------------------------------- picking
@@ -411,18 +570,16 @@ export function createView(host, opts) {
     ray.setFromCamera(ndc, camera);
     if (nodes) {
       const hits = ray.intersectObject(nodes, false);
-      for (const h of hits) if (sCur[h.instanceId] > 0.01) return { kind: "node", i: h.instanceId };
+      for (const h of hits) { const i = slotNode[h.instanceId]; if (sCur[i] > 0.01) return { kind: "node", i }; }
     }
-    if (anchorsMesh) {
+    if (aN) {
       const hits = ray.intersectObject(anchorsMesh, false);
       for (const h of hits) if (h.instanceId < aN) return { kind: "anchor", i: h.instanceId };
     }
-    if (planes) {
-      const hits = ray.intersectObject(planes, false);
-      for (const h of hits) {
-        const f = Math.floor(h.faceIndex / 2);
-        if (planeAlphaCur[f] > 0.04) return { kind: "plane", i: f };
-      }
+    const hits = ray.intersectObject(planes, false);
+    for (const h of hits) {
+      const f = Math.floor(h.faceIndex / 2);
+      if (planeAlphaCur[f] > 0.04) return { kind: "plane", i: f };
     }
     return null;
   }
@@ -442,11 +599,9 @@ export function createView(host, opts) {
   });
   renderer.domElement.addEventListener("pointerleave", () => { hoverReq = null; opts.onHover?.(null); });
 
-  // ----------------------------------------------------------------- loop
-  // Render on demand: a frame is requested only when something changed (state, camera, hover, resize),
-  // and frames keep coming only while a transition, a camera animation or orbit damping is in progress.
-  let dirty = true, animating = false, active = false, raf = 0, last = 0, cursor = "";
-  function wake() { if (active && !raf) { raf = requestAnimationFrame(step); } }
+  // ----------------------------------------------------------------- loop (on demand)
+  let dirty = true, animating = false, layAnim = false, active = false, raf = 0, last = 0, cursor = "";
+  function wake() { if (active && !raf) raf = requestAnimationFrame(step); }
   function kick() { dirty = true; wake(); }
   controls.addEventListener("change", kick);
   function resize() {
@@ -462,13 +617,24 @@ export function createView(host, opts) {
   }
   new ResizeObserver(resize).observe(host);
 
-  let layers = [];
   function step(now) {
     raf = 0;
     if (!active) { last = 0; return; }
     const dt = last ? Math.min(0.1, (now - last) / 1000) : 1 / 60;
     last = now;
     let more = false;
+    const a = 1 - Math.exp(-dt / 0.085);
+    if (layAnim) {
+      let mv = false;
+      for (const k of ["time", "spread", "images"]) {
+        const d = layT[k] - lay[k];
+        if (Math.abs(d) > 2e-3) { lay[k] += d * (1 - Math.exp(-dt / 0.12)); mv = true; } else lay[k] = layT[k];
+      }
+      relayout();
+      layAnim = mv;
+      more = more || mv;
+      dirty = true;
+    }
     if (camAnim) {
       const u = Math.min(1, (now - camAnim.t0) / camAnim.dur), e = u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
       camera.position.lerpVectors(camAnim.from.p, camAnim.to.p, e);
@@ -479,8 +645,7 @@ export function createView(host, opts) {
     }
     if (controls.enableDamping && controls.update()) { more = true; dirty = true; }
     if (animating) {
-      const a = 1 - Math.exp(-dt / 0.085);
-      let moving = false, nm = false;
+      let nm = false, em = false, pm = false;
       for (let i = 0; i < N; i++) {
         const d = sTgt[i] - sCur[i];
         if (d > 1e-4 || d < -1e-4) { sCur[i] += d * a; nm = true; } else if (d) { sCur[i] = sTgt[i]; nm = true; }
@@ -489,7 +654,7 @@ export function createView(host, opts) {
         const d = cTgt[i] - cCur[i];
         if (d > 1e-3 || d < -1e-3) { cCur[i] += d * a; nm = true; } else if (d) { cCur[i] = cTgt[i]; nm = true; }
       }
-      if (nodes && nm) writeNodes(false);
+      if (nodes && nm) writeNodes();
       for (const L of layers) {
         let mv = false;
         for (let j = 0; j < L.M; j++) {
@@ -497,16 +662,14 @@ export function createView(host, opts) {
           if (d > 2e-3 || d < -2e-3) { L.aCur[j] += d * a; mv = true; } else if (d) { L.aCur[j] = L.aTgt[j]; mv = true; }
         }
         if (mv || L.recolor) { writeEdges(L); L.recolor = false; }
-        moving = moving || mv;
+        em = em || mv;
       }
-      let pm = false;
       for (let f = 0; f < nFrames; f++) {
         const d = planeAlphaTgt[f] - planeAlphaCur[f];
         if (d > 2e-3 || d < -2e-3) { planeAlphaCur[f] += d * a; pm = true; } else if (d) { planeAlphaCur[f] = planeAlphaTgt[f]; pm = true; }
-        if (pm) for (let k = 0; k < 4; k++) planeCol[(f * 4 + k) * 4 + 3] = planeAlphaCur[f];
       }
-      if (pm) planes.geometry.attributes.color.needsUpdate = true;
-      animating = moving || nm || pm;
+      if (pm) writePlaneAlpha();
+      animating = nm || em || pm;
       if (animating) more = true;
       dirty = true;
     }
@@ -531,20 +694,15 @@ export function createView(host, opts) {
     else if (raf) { cancelAnimationFrame(raf); raf = 0; }
   }
 
-  buildPlanes(opts.index);
+  relayout();
   resize();
-  fitTo(nFrames - 1, true);
+  fitTo(0, nFrames - 1, true);
 
   return {
-    setRun, setState, setLayerVisible, setActive, resize, setNowLabel,
-    resetView: (lastF) => { userMoved = false; fitTo(lastF); },
-    autoFit,
-    nodeWorld: (i) => [nodePos[i * 3], nodePos[i * 3 + 1], nodePos[i * 3 + 2]],
-    anchorWorld: anchorPos,
-    anchorWorldOf: (a) => [X(0) - GEO.ANCHOR_GAP, YofCy(a[1]), ZofCx(a[0])],
-    planeCenter: (f) => [X(f), 0, 0],
+    setRun, setState, setLayout, setLayerVisible, setActive, resize, setNowLabel, autoFit, setFocusImage,
+    resetView: (f0, f1) => { userMoved = false; fitTo(f0, f1); },
     renderOnce: kick,
+    hasTex: (f) => !!hasTex[f],
     get domElement() { return renderer.domElement; },
-    hasTexture: () => !!atlasTex,
   };
 }

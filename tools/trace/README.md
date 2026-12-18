@@ -20,26 +20,29 @@ functions and methods at runtime; `meta.patched` lists all 34 of them.
 cd /work/u2045749/MEMOIR-page/tools/trace
 # light check on the login node (single thread, about 5 s)
 OMP_NUM_THREADS=1 NUMBA_NUM_THREADS=1 nice -n 19 /work/u2045749/env/venv/bin/python trace_run.py selftest --quick
-sbatch trace.sbatch both      # paper config, then reduced capacities (one job)
-sbatch trace.sbatch paper     # or one at a time
-sbatch trace.sbatch demo
-/work/u2045749/env/venv/bin/python read_trace.py /work/u2045749/memoir_trace/sav_029254_paper --check
+# the page uses SA-V val sav_030268, object 1 (the Fig. 1 dancer), paper configuration: about 2.5 min of GPU
+VIDEO=sav_030268 OBJ=1 sbatch trace.sbatch paper
+/work/u2045749/env/venv/bin/python read_trace.py /work/u2045749/memoir_trace/sav_030268_paper --check
+# then export it for the page (CPU, about 20 s)
+OMP_NUM_THREADS=1 nice -n 19 /work/u2045749/env/venv/bin/python export_web.py
 ```
 
 The job runs these steps in order:
 1. It exits before any GPU work if the frames, the annotations or the checkpoint are missing.
-2. It symlinks only `sav_029254` into `$OUT_ROOT/dataset/sav_val/{JPEGImages_24fps,Annotations_6fps}/`,
+2. It symlinks only `$VIDEO` (default `sav_029254`) into `$OUT_ROOT/dataset/sav_val/{JPEGImages_24fps,Annotations_6fps}/`,
    which is the layout the evaluator expects.
 3. It runs the full CPU `selftest` as a preflight and aborts with `PREFLIGHT FAILED` on any
    mismatch. The preflight also warms the numba cache.
-4. It traces `sav_029254`, object 000, with no warm-up run.
+4. It traces `$VIDEO`, object `$OBJ` (default 0), with no warm-up run.
 5. It runs `read_trace.py --check` on the result.
 
-Outputs go to `$OUT_ROOT/sav_029254_{paper,demo}/{trace.json,trace.bin,eval/,config/}`, where
+Outputs go to `$OUT_ROOT/${VIDEO}_{paper,demo}/{trace.json,trace.bin,eval/,config/}`, where
 `OUT_ROOT` defaults to `/work/u2045749/memoir_trace`. `trace_run.py run` refuses to start outside
 a SLURM job.
 
-**Capacities.** `--capacity paper` uses the release `method.yaml` unchanged.
+**Capacities.** `--capacity paper` uses the release `method.yaml` unchanged. The page shows only this run
+(`sbatch trace.sbatch both` or `demo` also records the reduced-capacity run described next, which the page no
+longer uses: on the 526-frame video the paper configuration already evicts every 20 to 25 frames from frame 114).
 
 `--capacity demo` writes a copy of `method.yaml` and `eval.yaml` to `<out>/config/` with smaller
 SAM 3 capacities, so that capacity deletion, Anchor absorption and BG token downsampling fire on

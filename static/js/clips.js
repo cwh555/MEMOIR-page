@@ -13,6 +13,8 @@
  *   speed     playback speed-up of the exported video (default 1); the card shows real-time absence
  *   src       override the video path if it does not follow the <id>.mp4 pattern
  *   size      [width, height] of the video in pixels (lays out the player before the video has loaded)
+ *   inside    optional: this video is the one replayed in "Inside the memory"; a button jumps there, to the
+ *             jump target of this name (static/js/sgm/app.js, JUMPS)
  *
  * The two videos of a clip must have the same length and frame rate; they are played in lock-step.
  *
@@ -30,7 +32,8 @@ window.MEMOIR_CLIPS = [
     dataset: "SA-V val",
     duration: 21.92,
     absent: [[8.2, 16.2]],
-    marks: [{ t: 16.7, sam3: 0.00, memoir: 0.93 }]
+    marks: [{ t: 16.7, sam3: 0.00, memoir: 0.93 }],
+    inside: "target_returns"     // also replayed in "Inside the memory": its jump button of that name
   },
   {
     id: "lvos-EWCZAcdt",

@@ -1,27 +1,35 @@
 #!/usr/bin/env python
-"""Convert the two MEMOIR traces into compact data for the "Inside the memory" section.
+"""Convert MEMOIR traces into compact, chunked data for the "Inside the memory" section.
 
-  export_web.py [--trace-root /work/u2045749/memoir_trace] [--frames DIR] [--out REPO]
+  export_web.py [--trace-root /work/u2045749/memoir_trace]
+                [--runs paper=sav_030268_paper[,key=dir...]] [--frames DIR] [--out REPO]
+                [--chunk 16] [--max-planes 120] [--no-images]
 
-Reads   <trace-root>/sav_029254_{paper,demo}/trace.{json,bin}   (via read_trace.py)
-Writes  static/data/sgm/index.json        shared video / partition metadata
-        static/data/sgm/regions.bin       FGAL region map of every frame (RLE, shared by both runs)
-        static/data/sgm/fgal/fNNN.bin     FGAL merge log of frame NNN (loaded on demand)
-        static/data/sgm/run_{paper,demo}.json + .bin   graph timeline, retrieval, management
-        static/images/sgm/atlas.jpg       105 frame thumbnails (3D planes)
-        static/images/sgm/fNNN.jpg        per-frame image for the 2D panel
+Reads   <trace-root>/<run dir>/trace.{json,bin}   (via read_trace.py); the first run is the reference
+Writes  static/data/sgm/index.json            video, partition metadata, runs, atlas layout
+        static/data/sgm/regions/cNNN.bin      FGAL region maps of chunk NNN (RLE, shared by all runs)
+        static/data/sgm/fgal/fNNN.bin         FGAL merge log of frame NNN
+        static/data/sgm/<run>/core.json+.bin  compact core loaded up front: node table, edges, temporal
+                                              links, graph events, per-frame summaries and jump targets
+        static/data/sgm/<run>/dNNN.json+.bin  per-frame details of chunk NNN (routing, candidates, PPR,
+                                              consolidation, payload, management, mask), on demand
+        static/images/sgm/atlas.jpg           thumbnails of every `stride`-th frame (3D planes)
+        static/images/sgm/fNNN.jpg            per-frame image for the 2D panel (on demand)
+
+Frame t belongs to chunk t // chunk. The page loads the core, then detail and region chunks only for
+the frames it shows, so the initial download does not grow with the per-frame detail.
 
 Only numpy and Pillow are needed. Single-threaded, a few seconds.
 
 Binary conventions (all little-endian, every array 8-byte aligned, referenced from JSON as
 {"o": byte offset, "n": count, "d": dtype}): same as trace.bin, so the page reads both alike.
 
-regions.bin: per frame, pairs (label u8, run length u8) over the 72x72 grid in row-major order,
-runs split at 255. index.json frames[t].r = [byte offset, pair count].
+regions/cNNN.bin: per frame of the chunk, pairs (label u8, run length u8) over the 72x72 grid in
+row-major order, runs split at 255. index.json frames[t].r = [byte offset in its chunk, pair count].
 
 fgal/fNNN.bin: u16 merge codes [M] in execution order (edge code of the trace: cell = c >> 1,
 other = cell + 1 if c & 1 == 0 else cell + 72). Every merge of every frame is exported (no subset);
-the per-merge distances are left out to save space (index.json keeps the largest one, dmax).
+the per-merge distances are left out to save space.
 
 Graph timeline: events are numbered in trace order (insert, manage per inserted frame).
 A node / edge with birth b and death d (-1 = never) exists after event k iff b <= k and
@@ -50,10 +58,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from read_trace import arr, load  # noqa: E402
 
 GRID = 72
-RUNS = {
-    "paper": dict(dir="sav_029254_paper", label="Paper config"),
-    "demo": dict(dir="sav_029254_demo", label="Reduced capacity (demo)"),
-}
+LABELS = {"paper": "Paper config", "demo": "Reduced capacity (demo)"}
+DEFAULT_RUNS = "paper=sav_030268_paper"
+def idt(n, signed=False):
+    """Smallest dtype code that holds 0..n (or -1..n when signed)."""
+    if signed:
+        return "i16" if n < 32767 else "i32"
+    return "u16" if n < 65535 else "u32"
+
+
 DT = {"u8": np.uint8, "u16": np.uint16, "u32": np.uint32, "i16": np.int16, "i32": np.int32,
       "f16": np.float16, "f32": np.float32}
 CAND_TOP = 128          # candidates kept per frame (seeds are the top 10)
@@ -65,7 +78,11 @@ class Bin:
         self.parts, self.size = [], 0
 
     def add(self, a, d):
-        a = np.ascontiguousarray(np.asarray(a).astype(DT[d]).reshape(-1))
+        src = np.asarray(a)
+        if src.size and d in ("u8", "u16", "i16") and src.dtype.kind in "iu":
+            lo, hi = np.iinfo(DT[d]).min, np.iinfo(DT[d]).max
+            assert lo <= int(src.min()) and int(src.max()) <= hi, f"values do not fit {d}"
+        a = np.ascontiguousarray(src.astype(DT[d]).reshape(-1))
         o = self.size
         b = a.tobytes()
         pad = (-len(b)) % 8
@@ -143,7 +160,7 @@ def mask_small(tr, frame):
     return lens, bbox
 
 
-def export_run(tr, key, label, parts_stats, out_dir):
+def export_run(tr, key, label, parts_stats, out_dir, chunk):
     b = Bin()
     meta = tr["meta"]
     F = tr["schema"]["node_fields"]
@@ -252,31 +269,32 @@ def export_run(tr, key, label, parts_stats, out_dir):
         nb[nid] = birth[nid]
         nd[nid] = death.get(nid, -1)
     assert int(ncar.sum()) == 0 or True
+    NI, EI = idt(N), idt(len(events), True)
     nodes_ref = {
         "frame": b.add(nf, "u16"), "region": b.add(nr, "u8"), "fg": b.add(nfg, "u8"),
         "ntok0": b.add(ntok0, "u16"), "size": b.add(nsize, "u16"),
         "cx": b.add(ncx, "f32"), "cy": b.add(ncy, "f32"),
-        "birth": b.add(nb, "i16"), "death": b.add(nd, "i16"), "carrier": b.add(ncar, "u8"),
+        "birth": b.add(nb, EI), "death": b.add(nd, EI), "carrier": b.add(ncar, "u8"),
         "n": N,
     }
     nchg.sort(key=lambda x: (x[1], x[0]))
     chg_ref = {
-        "node": b.add([c[0] for c in nchg], "u16"), "ev": b.add([c[1] for c in nchg], "i16"),
+        "node": b.add([c[0] for c in nchg], NI), "ev": b.add([c[1] for c in nchg], EI),
         "ntok": b.add([c[2] for c in nchg], "u16"), "fg": b.add([int(bool(c[3])) for c in nchg], "u8"),
     }
     sall = sedge_done + list(sedge.items())
     sall.sort(key=lambda x: (x[1][0], x[0]))
     edges_ref = {
-        "a": b.add([e[0][0] for e in sall], "u16"), "b": b.add([e[0][1] for e in sall], "u16"),
+        "a": b.add([e[0][0] for e in sall], NI), "b": b.add([e[0][1] for e in sall], NI),
         "type": b.add([e[0][2] for e in sall], "u8"),
-        "birth": b.add([e[1][0] for e in sall], "i16"), "death": b.add([e[1][1] for e in sall], "i16"),
+        "birth": b.add([e[1][0] for e in sall], EI), "death": b.add([e[1][1] for e in sall], EI),
         "w": b.add([round(255 * min(max(e[1][2], 0.0), 1.0)) for e in sall], "u8"),
     }
     tall = tdone + [(p, [v[0], -1, v[1]]) for p, v in tpairs.items()]
     tall.sort(key=lambda x: (x[1][0], x[0]))
     temporal_ref = {
-        "a": b.add([e[0][0] for e in tall], "u16"), "b": b.add([e[0][1] for e in tall], "u16"),
-        "birth": b.add([e[1][0] for e in tall], "i16"), "death": b.add([e[1][1] for e in tall], "i16"),
+        "a": b.add([e[0][0] for e in tall], NI), "b": b.add([e[0][1] for e in tall], NI),
+        "birth": b.add([e[1][0] for e in tall], EI), "death": b.add([e[1][1] for e in tall], EI),
         "w": b.add([round(255 * min(max(e[1][2], 0.0), 1.0)) for e in tall], "u8"),
     }
 
@@ -284,9 +302,18 @@ def export_run(tr, key, label, parts_stats, out_dir):
     ev_by_t = {}
     for k, ev in enumerate(events):
         ev_by_t.setdefault(ev["t"], []).append(k)
+    k_end_of = {}
+    kmax = -1
+    for t in range(len(tr["frames"]) + 1):
+        for k in ev_by_t.get(t, []):
+            kmax = max(kmax, k)
+        k_end_of[t] = kmax
     frames_out = []
+    chunks = {}         # chunk id -> (Bin, {t: details})
     for f in tr["frames"]:
         t = f["t"]
+        ci = t // chunk
+        cb, cd = chunks.setdefault(ci, (Bin(), {}))
         ks = ev_by_t.get(t, [])
         st = f.get("state") or {}
         fo = {
@@ -300,32 +327,98 @@ def export_run(tr, key, label, parts_stats, out_dir):
                    "anchors": st.get("anchor_ready_count"), "frames": st.get("graph_frames"),
                    "cond": st.get("condition_source")},
         }
+        det = {}
         ms = mask_small(tr, f) if "mask" in f else None
         if ms is not None:
-            fo["mask"] = b.add(ms[0], "u16")
-            fo["mbox"] = ms[1]
+            det["mask"] = cb.add(ms[0], "u16")
+            det["mbox"] = ms[1]
         rt = f.get("routing")
+        sm = {}
         if rt:
-            fo["rt"] = {"case": rt["case"], "thr": rt.get("threshold"), "hist": rt.get("history_frames"),
-                        "stab": [None if s is None else round(s, 3) for s in (rt.get("stability") or [])]
-                        if rt.get("stability") is not None else None, "uns": rt.get("unstable_regions"),
-                        "allowed": rt.get("n_query_tokens_allowed"), "off": bool(rt.get("graph_lt_disabled"))}
+            det["rt"] = {"case": rt["case"], "thr": rt.get("threshold"), "hist": rt.get("history_frames"),
+                         "stab": [None if s is None else round(s, 3) for s in (rt.get("stability") or [])]
+                         if rt.get("stability") is not None else None, "uns": rt.get("unstable_regions"),
+                         "allowed": rt.get("n_query_tokens_allowed"), "off": bool(rt.get("graph_lt_disabled"))}
+            sm["case"] = rt["case"]
+            sm["nu"] = len(rt.get("unstable_regions") or [])
         rets = f.get("retrieval") or []
         if rets:
-            k_end = max([k for k, ev in enumerate(events) if ev["t"] <= t], default=-1)
+            k_end = k_end_of[t]
             live = live_after[k_end] if k_end >= 0 else np.zeros(0, np.int64)
-            fo["ret"] = export_retrieval(tr, b, rets[0], live)
+            ret = export_retrieval(tr, cb, rets[0], live)
+            det["ret"] = ret
+            if "ppr" in ret:
+                sm["ppr"] = 1
+                sm["sel"] = ret["ppr"]["sel"]["n"]
+            if "cons" in ret:
+                sm["emit"] = ret["cons"]["n_emit"]
+            for row in (ret.get("pay") or {}).get("rows", []):
+                if row["role"] == "graph_lt":
+                    sm["lt"] = row["ntok"]
         mg = []
         for m in f.get("management", []):
             k = m.get("event")
             live = live_after[k - 1] if k else np.zeros(0, np.int64)
-            mg.append(export_management(tr, b, m, live))
+            mg.append(export_management(tr, cb, m, live))
         if mg:
-            fo["mg"] = mg
+            det["mg"] = mg
+            m0 = mg[0]
+            sm["rm"] = [len(m0.get("orphan", [])), len((m0.get("red") or {}).get("removed", [])),
+                        len((m0.get("cap") or {}).get("removed", [])), len(m0.get("other", []))]
+            sm["ds"] = len((m0.get("ds") or {}).get("rounds", []))
+            sm["anc"] = len(m0.get("anchor") or {})
+        fo["sum"] = sm
+        cd[t] = det
         frames_out.append(fo)
 
+    run_dir = out_dir / key
+    run_dir.mkdir(parents=True, exist_ok=True)
+    for old in list(run_dir.glob("d*.json")) + list(run_dir.glob("d*.bin")):
+        old.unlink()
+    detail_bytes = 0
+    for ci, (cb, cd) in chunks.items():
+        (run_dir / f"d{ci:03d}.bin").write_bytes(cb.bytes())
+        txt = json.dumps({"chunk": ci, "frames": {str(t): d for t, d in cd.items()}}, separators=(",", ":"))
+        (run_dir / f"d{ci:03d}.json").write_text(txt)
+        detail_bytes += cb.size + len(txt)
+
+    # jump targets for the page ("interesting frames")
+    def first(pred):
+        return next((fo["t"] for fo in frames_out if pred(fo["sum"])), None)
+
+    def argmax(val):
+        best = max(frames_out, key=lambda fo: (val(fo["sum"]), -fo["t"]))
+        return best["t"] if val(best["sum"]) > 0 else None
+
+    jumps = {
+        "first_retrieval": first(lambda s: s.get("ppr")),
+        "first_eviction": first(lambda s: (s.get("rm") or [0, 0, 0])[2] > 0),
+        "most_deletions": argmax(lambda s: sum(s.get("rm") or [0])),
+        "largest_retrieval": argmax(lambda s: s.get("lt", 0)),
+        "first_downsample": first(lambda s: s.get("ds", 0) > 0),
+    }
+    # longest absence of the predicted mask (gaps of <= 2 present frames are bridged)
+    area = [fo["area"] for fo in frames_out]
+    absent, t0 = [], None
+    for t, v in enumerate(area + [1]):
+        if v == 0 and t0 is None:
+            t0 = t
+        elif v > 0 and t0 is not None:
+            absent.append([t0, t - 1])
+            t0 = None
+    merged = []
+    for r in absent:
+        if merged and r[0] - merged[-1][1] <= 3:
+            merged[-1][1] = r[1]
+        else:
+            merged.append(list(r))
+    inner = [r for r in merged if r[1] < len(area) - 1]
+    if inner:
+        lo, hi = max(inner, key=lambda r: r[1] - r[0])
+        jumps["target_leaves"] = lo
+        jumps["target_returns"] = hi + 1
+
     caps = meta["capacities_used"]
-    rcfg = ((meta.get("config") or {}).get("retrieval") or {})
     doc = {
         "key": key, "label": label, "caps": caps,
         "final": {"nodes": final_nodes, "spatial": final_spatial, "similarity": final_sim,
@@ -333,12 +426,12 @@ def export_run(tr, key, label, parts_stats, out_dir):
         "events": ev_rows,
         "nodes": nodes_ref, "nchg": chg_ref, "nchg_n": len(nchg),
         "edges": edges_ref, "temporal": temporal_ref,
-        "frames": frames_out,
+        "frames": frames_out, "chunk": chunk, "nchunks": len(chunks), "jumps": jumps, "absent": merged,
         "mask_wh": [MASK_W, MASK_H],
     }
-    (out_dir / f"run_{key}.bin").write_bytes(b.bytes())
-    (out_dir / f"run_{key}.json").write_text(json.dumps(doc, separators=(",", ":")))
-    return doc, b.size
+    (run_dir / "core.bin").write_bytes(b.bytes())
+    (run_dir / "core.json").write_text(json.dumps(doc, separators=(",", ":")))
+    return doc, b.size, detail_bytes
 
 
 def export_retrieval(tr, b, r, live):
@@ -405,8 +498,12 @@ def export_retrieval(tr, b, r, live):
                 rows[-1]["ntok"] += row["ntok"]
                 rows[-1]["frames"] += row.get("frames", [])
                 rows[-1]["rows"] += 1
+                if role == "anchor":
+                    rows[-1]["toks"].append(row["ntok"])
                 continue
             o = {"role": role, "frames": list(row.get("frames", [])), "ntok": row["ntok"], "rows": 1}
+            if role == "anchor":
+                o["toks"] = [row["ntok"]]
             if row.get("nodes"):
                 o["nodes"] = [nd[0] for nd in row["nodes"]]
                 o["nfg"] = int(sum(nd[3] for nd in row["nodes"]))
@@ -465,102 +562,129 @@ def export_management(tr, b, m, live):
     return o
 
 
-def export_images(frames_dir, names, img_dir, w2d, q2d, tile_w, cols):
+def export_images(frames_dir, names, img_dir, l2d, q2d, tile_l, max_planes):
+    """Per-frame 2D images (long side l2d), plus an atlas of every `stride`-th frame (at most max_planes
+    tiles, long side tile_l)."""
     from PIL import Image
     img_dir.mkdir(parents=True, exist_ok=True)
+    for old in img_dir.glob("f*.jpg"):
+        old.unlink()
     n = len(names)
-    tile_h = None
+    stride = max(1, math.ceil(n / max_planes))
     tiles = []
+    H = W = None
     for i, name in enumerate(names):
         im = Image.open(frames_dir / f"{name}.jpg").convert("RGB")
         W, H = im.size
-        h2 = round(w2d * H / W)
-        im.resize((w2d, h2), Image.LANCZOS).save(img_dir / f"f{i:03d}.jpg", quality=q2d, optimize=True,
-                                                   progressive=True)
-        tile_h = round(tile_w * H / W)
-        tiles.append(im.resize((tile_w, tile_h), Image.LANCZOS))
-    rows = math.ceil(n / cols)
+        w2d, h2d = (l2d, round(l2d * H / W)) if W >= H else (round(l2d * W / H), l2d)
+        tile_w = tile_l if W >= H else round(tile_l * W / H)
+        im.resize((w2d, h2d), Image.LANCZOS).save(img_dir / f"f{i:03d}.jpg", quality=q2d,
+                                                                   optimize=True, progressive=True)
+        if i % stride == 0:
+            tiles.append(im.resize((tile_w, round(tile_w * H / W)), Image.LANCZOS))
+    tile_h = tiles[0].size[1]
+    cols = min(len(tiles), max(1, 2048 // tile_w))
+    rows = math.ceil(len(tiles) / cols)
     atlas = Image.new("RGB", (cols * tile_w, rows * tile_h), (250, 248, 244))
     for i, im in enumerate(tiles):
         atlas.paste(im, ((i % cols) * tile_w, (i // cols) * tile_h))
     atlas.save(img_dir / "atlas.jpg", quality=66, optimize=True, progressive=True)
     return {"cols": cols, "rows": rows, "tw": tile_w, "th": tile_h, "w": cols * tile_w, "h": rows * tile_h,
-            "w2d": w2d, "h2d": round(w2d * H / W)}
+            "stride": stride, "tiles": len(tiles), "w2d": w2d, "h2d": h2d}
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--trace-root", default="/work/u2045749/memoir_trace")
-    ap.add_argument("--frames", default="/work/u2045749/memoir_frames/sav_val/JPEGImages_24fps/sav_029254")
+    ap.add_argument("--runs", default=DEFAULT_RUNS,
+                    help="key=dir,... (the first run is the reference for partitions and frames)")
+    ap.add_argument("--frames", default=None, help="frame JPEG dir (default: memoir_frames/<dataset>/<video>)")
     ap.add_argument("--out", default=str(Path(__file__).resolve().parents[2]))
-    ap.add_argument("--w2d", type=int, default=320)
+    ap.add_argument("--chunk", type=int, default=16, help="frames per detail / region chunk")
+    ap.add_argument("--max-planes", type=int, default=120, help="most textured frame planes in 3D")
+    ap.add_argument("--l2d", type=int, default=432, help="long side of the 2D panel images")
     ap.add_argument("--q2d", type=int, default=70)
     ap.add_argument("--no-images", action="store_true")
     a = ap.parse_args()
     root = Path(a.out)
     out_dir = root / "static/data/sgm"
     (out_dir / "fgal").mkdir(parents=True, exist_ok=True)
+    (out_dir / "regions").mkdir(parents=True, exist_ok=True)
+    for old in ["regions.bin", "run_paper.json", "run_paper.bin", "run_demo.json", "run_demo.bin"]:
+        if (out_dir / old).exists():
+            (out_dir / old).unlink()          # files of the previous (unchunked) layout
+    for old in list((out_dir / "fgal").glob("f*.bin")) + list((out_dir / "regions").glob("c*.bin")):
+        old.unlink()
 
-    traces = {k: load(Path(a.trace_root) / v["dir"]) for k, v in RUNS.items()}
-    base = traces["paper"]
+    runs = [kv.split("=", 1) for kv in a.runs.split(",")]
+    traces = {k: load(Path(a.trace_root) / d) for k, d in runs}
+    keys = [k for k, _ in runs]
+    base = traces[keys[0]]
     meta = base["meta"]
     nfr = meta["num_frames"]
 
-    # partitions are computed on the image features only, so both runs share them
-    for t in range(nfr):
-        pa, pb = base["partitions"][str(t)], traces["demo"]["partitions"][str(t)]
-        assert np.array_equal(arr(base, pa["labels"]), arr(traces["demo"], pb["labels"]))
-        assert np.array_equal(arr(base, pa["merge_codes"]), arr(traces["demo"], pb["merge_codes"]))
+    # partitions are computed on the image features only, so all runs share them
+    for k in keys[1:]:
+        o = traces[k]
+        assert o["meta"]["num_frames"] == nfr and o["meta"]["video"] == meta["video"]
+        for t in range(nfr):
+            pa, pb = base["partitions"][str(t)], o["partitions"][str(t)]
+            assert np.array_equal(arr(base, pa["labels"]), arr(o, pb["labels"]))
+            assert np.array_equal(arr(base, pa["merge_codes"]), arr(o, pb["merge_codes"]))
 
-    reg_bytes = bytearray()
     parts_stats = {}
     fr_meta = []
-    total_fgal = 0
+    total_fgal = total_reg = 0
+    reg_chunk = bytearray()
     for t in range(nfr):
         p = base["partitions"][str(t)]
         assert p["fgal_hw"] == [GRID, GRID] and "coarsen_pairs" not in p
         lab = arr(base, p["labels"])
         parts_stats[t] = region_stats(lab)
         rle = rle_labels(lab)
-        fr_meta.append({"r": [len(reg_bytes), len(rle) // 2], "n": p["n_regions"], "ph": p["phase_counts"],
+        if t % a.chunk == 0:
+            reg_chunk = bytearray()
+        fr_meta.append({"r": [len(reg_chunk), len(rle) // 2], "n": p["n_regions"], "ph": p["phase_counts"],
                         "m": p["merge_codes"]["n"], "thr": p["params"]["threshold"],
                         "min": p["params"]["min_size"]})
-        reg_bytes += bytes(rle)
-        codes = arr(base, p["merge_codes"]).astype("<u2")
-        dist = arr(base, p["merge_dist"]).astype(np.float32)
-        dmax = float(dist.max()) if dist.size else 1.0
-        blob = codes.tobytes()
+        reg_chunk += bytes(rle)
+        if t % a.chunk == a.chunk - 1 or t == nfr - 1:
+            (out_dir / "regions" / f"c{t // a.chunk:03d}.bin").write_bytes(bytes(reg_chunk))
+            total_reg += len(reg_chunk)
+        blob = arr(base, p["merge_codes"]).astype("<u2").tobytes()
         (out_dir / "fgal" / f"f{t:03d}.bin").write_bytes(blob)
         total_fgal += len(blob)
-        fr_meta[-1]["dmax"] = round(dmax, 4)
-    (out_dir / "regions.bin").write_bytes(bytes(reg_bytes))
 
-    sizes = {}
     run_info = {}
-    for k, v in RUNS.items():
-        doc, nbytes = export_run(traces[k], k, v["label"], parts_stats, out_dir)
-        sizes[k] = nbytes
-        run_info[k] = {"label": v["label"], "caps": doc["caps"], "final": doc["final"]}
+    for k in keys:
+        doc, nbytes, dbytes = export_run(traces[k], k, LABELS.get(k, k), parts_stats, out_dir, a.chunk)
+        run_info[k] = {"label": LABELS.get(k, k), "caps": doc["caps"], "final": doc["final"]}
         print(f"[{k}] final nodes={doc['final']['nodes']} spatial={doc['final']['spatial']} "
               f"similarity={doc['final']['similarity']} temporal pairs={doc['final']['temporal']} "
-              f"bin={nbytes}B json={(out_dir / f'run_{k}.json').stat().st_size}B")
+              f"core bin={nbytes}B json={(out_dir / k / 'core.json').stat().st_size}B details={dbytes}B "
+              f"jumps={doc['jumps']}")
 
     atlas = None
     if not a.no_images:
-        atlas = export_images(Path(a.frames), meta["frame_names"], root / "static/images/sgm", a.w2d, a.q2d,
-                              128, 12)
+        frames_dir = Path(a.frames) if a.frames else (
+            Path("/work/u2045749/memoir_frames") / "sav_val" / "JPEGImages_24fps" / meta["video"])
+        atlas = export_images(frames_dir, meta["frame_names"], root / "static/images/sgm", a.l2d, a.q2d,
+                              144, a.max_planes)
     else:
         old = out_dir / "index.json"
         if old.exists():
             atlas = json.loads(old.read_text()).get("atlas")
+            if atlas is not None:
+                atlas.setdefault("stride", 1)
+                atlas.setdefault("tiles", nfr)
     index = {
         "video": meta["video"], "object": meta["object"], "dataset": "SA-V val", "hw": meta["video_hw"],
         "fps": meta["fps"], "num_frames": nfr, "grid": GRID, "frame_names": meta["frame_names"],
-        "frames": fr_meta, "runs": run_info, "atlas": atlas,
+        "frames": fr_meta, "chunk": a.chunk, "runs": run_info, "atlas": atlas,
         "memoir": (meta.get("memoir") or {}).get("describe"),
     }
     (out_dir / "index.json").write_text(json.dumps(index, separators=(",", ":")))
-    print(f"regions.bin={len(reg_bytes)}B fgal total={total_fgal}B")
+    print(f"regions={total_reg}B fgal total={total_fgal}B")
 
 
 if __name__ == "__main__":

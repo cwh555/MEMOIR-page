@@ -570,6 +570,7 @@
     layoutStage();                                // from clips.js size, before the video arrives
     if (inView) startLoad();
     const firstEnd = (cur.absent || [])[0];
+    $("#btn-inside").hidden = !cur.inside;
     $("#btn-jump").disabled = !firstEnd;
     $("#btn-jump").style.display = firstEnd ? "" : "none";
     sides.forEach((s) => { scoreEl[s].title = "Per-frame J against the ground truth (6 fps scored frames)"; });
@@ -621,6 +622,11 @@
 
   bindSeg($("#layout"), (b) => { player.dataset.layout = b.dataset.layout; });
   bindSeg($("#speed"), (b) => { rate = +b.dataset.rate; video.playbackRate = rate; });
+  // to the same moment in "Inside the memory" (it opens there by default; once loaded it listens for this event)
+  $("#btn-inside").addEventListener("click", () => {
+    pause();
+    if (cur && cur.inside) dispatchEvent(new CustomEvent("memoir:sgm-jump", { detail: cur.inside }));
+  });
   $("#btn-jump").addEventListener("click", () => {
     const a = cur && (cur.absent || [])[0];
     if (!a) return;

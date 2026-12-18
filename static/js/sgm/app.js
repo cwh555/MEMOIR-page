@@ -1,5 +1,7 @@
-// "Inside the memory": replays a recorded MEMOIR trace (SA-V val sav_029254) in a 3D graph view and a 2D frame panel.
-// Data: static/data/sgm (written by tools/trace/export_web.py). Loaded lazily by the bootstrap in index.html.
+// "Inside the memory": replays a recorded MEMOIR trace (SA-V val sav_030268, paper configuration) in a 3D graph view
+// and a 2D frame panel. Data: static/data/sgm, written by tools/trace/export_web.py: a compact core (node table, edges,
+// graph events, per-frame summaries) loaded up front; per-frame details (routing, retrieval, management, masks) and FGAL
+// region maps in chunks of 16 frames, loaded when a frame needs them. Loaded lazily by the bootstrap in index.html.
 const BASE = "static/data/sgm/";
 const IMG = "static/images/sgm/";
 const root = document.getElementById("sgm-viz");
@@ -9,8 +11,8 @@ const reduce = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)
 
 const HEX = {
   orange: 0xe07b39, orangeD: 0xb5581c, orangeL: 0xf8b384, peach: 0xfdf1e6, green: 0x4f8a3c, greenD: 0x2f5a22,
-  indigo: 0x5a3fc8, blue: 0x1f4ea8, blueL: 0x9db3e0, ink: 0x23272d, slate: 0x8d97a5, dim: 0xd3ccc1, dim2: 0xe2ddd4,
-  red: 0xb3261e, plane: 0xb9b0a3, grayB: 0xb4b9c2,
+  greenL: 0x7fae6a, indigo: 0x5a3fc8, blue: 0x1f4ea8, blueL: 0x9db3e0, ink: 0x23272d, slate: 0x8d97a5, dim: 0xd3ccc1,
+  dim2: 0xe2ddd4, red: 0xb3261e, plane: 0xb9b0a3, grayB: 0xb4b9c2,
 };
 const css = (h) => "#" + h.toString(16).padStart(6, "0");
 const toLin = (c) => (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
@@ -28,30 +30,70 @@ const rampLin = (v) => lin(rampHex(v));
 const fmt = (n) => (n == null ? "–" : Number(n).toLocaleString("en-US"));
 const fmtS = (f, fps) => (f / fps).toFixed(2) + " s";
 const sig = (x, d = 3) => (x == null ? "–" : Math.abs(x) >= 100 ? x.toFixed(0) : Number(x).toPrecision(d));
+const pad3 = (n) => String(n).padStart(3, "0");
 
 // ------------------------------------------------------------------------------------------- data
-async function getJSON(u) { const r = await fetch(u); if (!r.ok) throw new Error(u + " " + r.status); return r.json(); }
-async function getBuf(u) { const r = await fetch(u); if (!r.ok) throw new Error(u + " " + r.status); return r.arrayBuffer(); }
+// DATA_V: bump when static/data/sgm is regenerated, so cached data never meets newer code (Pages caches 10 min)
+const DATA_V = "20261219";
+const vurl = (u) => u + (u.includes("?") ? "&" : "?") + "v=" + DATA_V;
+async function getJSON(u) { const r = await fetch(vurl(u)); if (!r.ok) throw new Error(u + " " + r.status); return r.json(); }
+async function getBuf(u) { const r = await fetch(vurl(u)); if (!r.ok) throw new Error(u + " " + r.status); return r.arrayBuffer(); }
 const TA = { u8: Uint8Array, u16: Uint16Array, u32: Uint32Array, i16: Int16Array, i32: Int32Array, f32: Float32Array };
 const tv = (buf, ref) => (ref ? new TA[ref.d](buf, ref.o, ref.n) : null);
 const deLog = (q, vmax) => (q === 0 ? 0 : vmax * Math.pow(10, ((q - 1) / 254) * 6 - 6));
 
-let IDX = null, REG = null;
+let IDX = null, RK = null;
+const chunkOf = (t) => Math.floor(t / IDX.chunk);
+
+// FGAL region maps, one file per chunk of frames
+const regBufs = new Map();
+function loadRegions(ci) {
+  const c = regBufs.get(ci);
+  if (c instanceof ArrayBuffer) return Promise.resolve(c);
+  if (c) return c;
+  const p = getBuf(BASE + `regions/c${pad3(ci)}.bin`).then((b) => { regBufs.set(ci, b); return b; })
+    .catch((e) => { regBufs.delete(ci); throw e; });
+  regBufs.set(ci, p);
+  return p;
+}
 const labCache = new Map();
-function labels(f) {             // Uint8Array(72*72) region id per cell
+function labels(f) {             // Uint8Array(72*72) region id per cell, or null while its chunk loads
   if (labCache.has(f)) return labCache.get(f);
+  const buf = regBufs.get(chunkOf(f));
+  if (!(buf instanceof ArrayBuffer)) { loadRegions(chunkOf(f)).then(() => draw2d(), () => {}); return null; }
   const [o, n] = IDX.frames[f].r;
-  const src = new Uint8Array(REG, o, n * 2), out = new Uint8Array(IDX.grid * IDX.grid);
+  const src = new Uint8Array(buf, o, n * 2), out = new Uint8Array(IDX.grid * IDX.grid);
   let p = 0;
   for (let i = 0; i < n; i++) { out.fill(src[2 * i], p, p + src[2 * i + 1]); p += src[2 * i + 1]; }
   labCache.set(f, out);
+  if (labCache.size > 80) labCache.delete(labCache.keys().next().value);
   return out;
 }
 
-const RUNS = {};
+// per-frame details, one json + bin per chunk
+const detChunks = new Map();
+const NODET = {};
+function loadDetail(ci) {
+  const c = detChunks.get(ci);
+  if (c && !(c instanceof Promise)) return Promise.resolve(c);
+  if (c) return c;
+  const p = Promise.all([getJSON(BASE + `${RK}/d${pad3(ci)}.json`), getBuf(BASE + `${RK}/d${pad3(ci)}.bin`)]).then(([J, buf]) => {
+    for (const d of Object.values(J.frames)) d.buf = buf;
+    const o = { frames: J.frames };
+    detChunks.set(ci, o);
+    return o;
+  }).catch((e) => { detChunks.delete(ci); throw e; });
+  detChunks.set(ci, p);
+  return p;
+}
+function det(t) {                // details of tracking frame t, or null while its chunk loads
+  const c = detChunks.get(chunkOf(t));
+  return c && !(c instanceof Promise) ? c.frames[t] || NODET : null;
+}
+const ensureDet = (t) => (det(t) ? Promise.resolve() : loadDetail(chunkOf(t)));
+
 async function loadRun(key) {
-  if (RUNS[key]) return RUNS[key];
-  const [J, buf] = await Promise.all([getJSON(BASE + `run_${key}.json`), getBuf(BASE + `run_${key}.bin`)]);
+  const [J, buf] = await Promise.all([getJSON(BASE + `${key}/core.json`), getBuf(BASE + `${key}/core.bin`)]);
   const n = J.nodes;
   const R = {
     key, J, buf, label: J.label, caps: J.caps, final: J.final, events: J.events, frames: J.frames,
@@ -73,24 +115,28 @@ async function loadRun(key) {
     temporal: { a: Int32Array.from(tv(buf, T.a)), b: Int32Array.from(tv(buf, T.b)), birth: Int32Array.from(tv(buf, T.birth)),
                 death: Int32Array.from(tv(buf, T.death)), style: "dash" },
   };
-  const extra = pick(1);           // MemoryStructure temporal edges (none in this trace: temporal links live on units)
+  const extra = pick(1);           // MemoryStructure temporal edges (none in these traces: temporal links live on units)
   if (extra.a.length) {
     const T2 = R.edgeSets.temporal;
     for (const k of ["a", "b", "birth", "death"]) T2[k] = Int32Array.from([...T2[k], ...extra[k]]);
   }
-  // event cursors
+  // event cursors: kEnd[t] = last event at or before tracking frame t; insK[t] = last insert event of t
   const nf = R.frames.length;
   R.kEnd = new Int32Array(nf).fill(-1);
+  R.insK = new Int32Array(nf).fill(-1);
   R.insEv = new Int32Array(IDX.num_frames).fill(1 << 30);
   R.insT = new Int32Array(IDX.num_frames).fill(-1);
   R.events.forEach(([t, kind, g], k) => {
-    for (let u = t; u < nf; u++) R.kEnd[u] = Math.max(R.kEnd[u], k);
-    if (kind === 0 && g >= 0) { R.insEv[g] = Math.min(R.insEv[g], k); R.insT[g] = t; }
+    R.kEnd[t] = Math.max(R.kEnd[t], k);
+    if (kind === 0) {
+      R.insK[t] = Math.max(R.insK[t], k);
+      if (g >= 0) { R.insEv[g] = Math.min(R.insEv[g], k); R.insT[g] = t; }
+    }
   });
+  for (let t = 1; t < nf; t++) R.kEnd[t] = Math.max(R.kEnd[t], R.kEnd[t - 1]);
   R.byFrameNodes = Array.from({ length: IDX.num_frames }, () => []);
   for (let i = 0; i < R.N; i++) R.byFrameNodes[R.nFrame[i]].push(i);
   R.stateCache = new Map();
-  RUNS[key] = R;
   return R;
 }
 const alive = (R, i, k) => R.birth[i] <= k && (R.death[i] < 0 || k < R.death[i]);
@@ -112,30 +158,33 @@ function stateAt(R, k) {          // live ids (ascending), ntok, fg at event cur
   return s;
 }
 const nodeR = (R, i, ntok) => {
-  const base = 0.022 + 0.0019 * Math.sqrt(R.size[i] || 30);
+  const base = 0.02 + 0.0017 * Math.sqrt(R.size[i] || 30);
   const f = ntok != null && R.ntok0[i] ? 0.6 + 0.4 * Math.min(1, ntok / R.ntok0[i]) : 1;
   return base * f;
 };
 
 // ------------------------------------------------------------------------------------------- UI state
 const LEVELS = {
+  pipeline: { name: "Full pipeline",
+    cap: "One tracking step at a time, in MEMOIR's own order. Before frame t is segmented, the frame leaving the Short FIFO is admitted to the graph (Insert), BAM keeps the graph within budget (Manage), FGAL splits frame t into regions (Partition) and QCGR builds the memory frame t reads (Retrieve: Route, Retrieve, Read)." },
   growth: { name: "Graph growth",
-    cap: "Every tracked frame is split into regions, and each region becomes a node once the frame leaves the recency window (the Short FIFO). Scrub or play to watch nodes, spatial edges and temporal links accumulate; frame planes sit on the time axis." },
+    cap: "Every tracked frame is split into regions, and each region becomes a node once the frame leaves the recency window (the Short FIFO). Scrub or play to watch nodes, spatial edges and temporal links accumulate along the time axis." },
   partition: { name: "Frame partition",
     cap: "FGAL groups the 72×72 grid of SAM 3 memory tokens into spatially coherent regions. It merges neighbouring cells in order of feature distance, so many regions grow at once; each final region becomes one graph node." },
   retrieval: { name: "Region retrieval",
-    cap: "QCGR answers one query frame in a single pass: Route sends only unstable regions to the graph, Retrieve seeds Personalized PageRank with direct matches, and Readout consolidates trajectories and assembles the payload." },
+    cap: "QCGR answers one query frame in a single pass: Route sends only unstable regions to the graph, Retrieve seeds Personalized PageRank with direct matches, and Read consolidates trajectories and assembles the payload." },
   management: { name: "Management",
     cap: "After each insertion, BAM validates new nodes temporally, compacts redundant trajectory segments, evicts low-utility units into their Anchor and downsamples background tokens, keeping the graph within its node and token budgets." },
 };
 const RSTEPS = [
   ["route", "Route", "Temporal stability of each query region: the median, over the last 10 frames, of its best IoU with any region there. Regions below τ<sub>route</sub> = 0.8 are unstable and routed to the graph; stable ones read only the native memory."],
-  ["seeds", "Seeds", "Direct relevance (Avg-MaxSim) of graph nodes to the routed regions, matched with the frozen memory-attention projections. The 10 best nodes become PPR seeds (indigo)."],
-  ["ppr", "PPR", "Personalized PageRank spreads relevance from the seeds along spatial and temporal edges: p ← αr + (1−α)Pᵀp with α = 0.5, 10 iterations. Step through the iterates; colour and size follow relevance (log scale)."],
-  ["extract", "Extract", "Nodes are taken in order of PPR relevance until the retrieval node or token budget is exhausted. Nodes whose frame is already in the native memory (Middle or Short) are excluded."],
-  ["consolidate", "Consolidate", "Trajectory-level consolidation keeps one representative per redundant trajectory segment: a node covers the retrieved nodes of its trajectory with temporal path affinity C(i, j) ≥ τ<sub>con</sub>. Lines join covered nodes to their representative."],
-  ["payload", "Payload", "The payload the frozen memory attention reads: conditioning frame, Middle and Short frames (native, green), the consolidated Graph-LT regions (blue) and the Anchor summaries, plus object pointers."],
+  ["seeds", "Seeds", "Direct relevance (Avg-MaxSim) of graph nodes to the routed regions, matched with the frozen memory-attention projections. The 10 best nodes become PPR seeds (indigo rings)."],
+  ["ppr", "PPR", "Personalized PageRank spreads relevance from the seeds along spatial and temporal edges: p ← αr + (1−α)Pᵀp with α = 0.5, 10 iterations. Colour and size follow relevance (log scale)."],
+  ["extract", "Extract", "Nodes are taken in order of PPR relevance until the retrieval node or token budget is exhausted (orange). Nodes whose frame is already in the native memory (Middle or Short) are excluded (green): that frame reaches the payload without PPR."],
+  ["consolidate", "Consolidate", "Trajectory-level consolidation keeps one representative per redundant trajectory segment: a node covers the retrieved nodes of its trajectory with temporal path affinity C(i, j) ≥ τ<sub>con</sub>. Lines join covered nodes (light) to their representative."],
+  ["payload", "Payload", "What the frozen memory attention reads: the native recency memory (green: conditioning, Middle and Short frames), the Graph-LT regions retrieved through PPR (orange) and the Anchor summaries (blue diamonds), plus object pointers."],
 ];
+const RORDER = RSTEPS.map((s) => s[0]);
 const MSTEPS = [
   ["before", "Before", "The graph right after the new frame was inserted, coloured by retrieval utility when management scored it (darker = more useful)."],
   ["orphan", "Temporal validation", "Nodes that leave the protected interval of the latest 7 observations without any temporal link are removed, whatever the budget."],
@@ -144,20 +193,33 @@ const MSTEPS = [
   ["downsample", "BG downsampling", "If tokens still exceed the token budget, lower-utility background regions lose tokens (they shrink) but keep their graph identity."],
   ["after", "After", "The rebuilt graph. Removed nodes are gone; edges added while repairing the graph are highlighted."],
 ];
-const S = { run: "paper", level: "growth", t: 104, playing: false, rstep: "ppr", it: 10, mstep: "capacity", pin: null };
+const MORDER = MSTEPS.map((s) => s[0]);
+const STAGES = [["insert", "Insert"], ["manage", "Manage"], ["partition", "Partition"], ["retrieve", "Retrieve"]];
+const JUMPS = [
+  ["target_leaves", "Target leaves", { stage: "retrieve", rstep: "route" }],
+  ["target_returns", "Target returns", { stage: "retrieve", rstep: "route" }],
+  ["first_eviction", "First eviction", { stage: "manage", mstep: "capacity" }],
+  ["most_deletions", "Most deletions", { stage: "manage", mstep: "capacity" }],
+  ["largest_retrieval", "Largest retrieval", { stage: "retrieve", rstep: "payload" }],
+];
+const SPEEDS = [0.25, 0.5, 1, 2];
+const S = { level: "pipeline", t: 0, playing: false, speed: 0.5, detail: "detailed", stage: "retrieve", ins: "after",
+            rstep: "route", it: 10, mstep: "before", pin: null };
 let R = null, view = null, viewOK = true;
 
 // ------------------------------------------------------------------------------------------- boot
 async function boot() {
   root.classList.add("sgm-loading");
-  [IDX, REG] = await Promise.all([getJSON(BASE + "index.json"), getBuf(BASE + "regions.bin")]);
-  R = await loadRun(S.run);
-  S.t = IDX.num_frames - 1;
+  IDX = await getJSON(BASE + "index.json");
+  RK = Object.keys(IDX.runs)[0];
+  R = await loadRun(RK);
+  S.t = R.J.jumps.target_returns ?? Math.min(IDX.num_frames - 1, 60);
+  await Promise.all([ensureDet(S.t), loadRegions(chunkOf(S.t))]);
   buildUI();
   try {
-    const { createView } = await import("./view3d.js");
+    const { createView } = await import("./view3d.js?v=202612182355");
     view = createView($(".sgm-3d-host"), {
-      index: IDX, atlasUrl: IMG + "atlas.jpg", reducedMotion: reduce,
+      index: IDX, atlasUrl: vurl(IMG + "atlas.jpg"), reducedMotion: reduce,
       onHover: (h, x, y) => hover3d(h, x, y), onPick: (h) => pick3d(h), margins: overlayMargins,
     });
     view.setRun(R);
@@ -175,12 +237,16 @@ async function boot() {
       if (!e.isIntersecting && S.playing) setPlaying(false);
     }), { threshold: 0.01 }).observe($(".sgm-3d"));
   } else if (viewOK) view.setActive(true);
+  syncBeats();
   update(true);
-  if (viewOK) view.resetView(fitFrame());
+  if (viewOK) view.resetView(...fitRange());
 }
-// the 3D camera frames the Anchor bank up to this frame (until the user moves the camera)
-function fitFrame() { return S.level === "retrieval" || S.level === "management" ? Math.max(S.t + 2, 26) : IDX.num_frames - 1; }
-
+// the 3D camera frames these planes (and the Anchor bank) until the user moves the camera
+function fitRange() {
+  const n = IDX.num_frames;
+  if (S.level === "growth" || S.level === "partition") return [0, n - 1];
+  return [0, Math.min(n - 1, Math.max(60, Math.ceil((S.t + 3) / 60) * 60))];
+}
 function overlayMargins() {      // room taken by the counts (top) and legend (bottom) over the 3D canvas
   const host = $(".sgm-3d-host").getBoundingClientRect();
   const c = $(".sgm-counts").getBoundingClientRect(), l = $(".sgm-legend").getBoundingClientRect();
@@ -198,26 +264,17 @@ function buildUI() {
     setLevel(b.dataset.k);
   });
   arrowNav(segLevel);
-  const segRun = $(".sgm-runs");
-  segRun.innerHTML = Object.entries(IDX.runs).map(([k, v]) =>
-    `<button type="button" data-k="${k}" aria-pressed="${k === S.run}" class="${k === S.run ? "on" : ""}">${v.label}</button>`).join("");
-  segRun.addEventListener("click", async (e) => {
-    const b = e.target.closest("button"); if (!b || b.dataset.k === S.run) return;
-    S.run = b.dataset.k;
-    markSeg(segRun, S.run);
-    root.classList.add("sgm-busy");
-    R = await loadRun(S.run);
-    root.classList.remove("sgm-busy");
-    if (viewOK) view.setRun(R);
-    update(true);
-  });
-  arrowNav(segRun);
   const sc = $(".sgm-scrub");
   sc.max = IDX.num_frames - 1;
   sc.value = S.t;
   sc.addEventListener("input", () => { setPlaying(false); setT(+sc.value); });
   $(".sgm-play").addEventListener("click", () => setPlaying(!S.playing));
-  $(".sgm-reset").addEventListener("click", () => view && view.resetView(fitFrame()));
+  $(".sgm-back").addEventListener("click", () => { setPlaying(false); stepBy(-1); });
+  $(".sgm-fwd").addEventListener("click", () => { setPlaying(false); stepBy(1); });
+  const sp = $(".sgm-speed");
+  sp.innerHTML = SPEEDS.map((x) => `<option value="${x}" ${x === S.speed ? "selected" : ""}>${x}×</option>`).join("");
+  sp.addEventListener("change", () => { S.speed = +sp.value; if (S.playing) schedule(); });
+  $(".sgm-reset").addEventListener("click", () => view && view.resetView(...fitRange()));
   $(".sgm-unpin").addEventListener("click", () => { S.pin = null; update(); });
   $(".sgm-legend").addEventListener("click", (e) => {
     const b = e.target.closest("button[data-layer]"); if (!b || !viewOK) return;
@@ -225,6 +282,33 @@ function buildUI() {
     b.setAttribute("aria-pressed", on);
     view.setLayerVisible(b.dataset.layer, on);
   });
+  // jump targets + scrubber marks
+  const J = R.J.jumps, n1 = IDX.num_frames - 1;
+  $(".sgm-jumps").innerHTML = `<span class="lab">Jump to</span>` + JUMPS.filter(([k]) => J[k] != null).map(([k, name]) =>
+    `<button type="button" data-k="${k}">${name} <span>${J[k]}</span></button>`).join("");
+  $(".sgm-jumps").addEventListener("click", (e) => { const b = e.target.closest("button[data-k]"); if (b) jump(b.dataset.k); });
+  addEventListener("memoir:sgm-jump", (e) => { if (R.J.jumps[e.detail] != null) jump(e.detail); });   // from "Video results"
+  const at = (f) => `calc(9px + (100% - 18px) * ${(f / n1).toFixed(5)})`;
+  $(".sgm-marks").innerHTML = (R.J.absent || []).map(([a, b]) =>
+    `<i class="gap" style="left:${at(a)};width:calc((100% - 18px) * ${((b - a + 1) / n1).toFixed(5)})" title="target out of view, frames ${a}–${b}"></i>`).join("") +
+    JUMPS.filter(([k]) => J[k] != null).map(([k]) => `<i class="tick" style="left:${at(J[k])}"></i>`).join("");
+  // layout popover
+  const lb = $(".sgm-laybtn"), lp = $(".sgm-laypop");
+  lb.addEventListener("click", () => { const open = lp.hidden; lp.hidden = !open; lb.setAttribute("aria-expanded", open); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !lp.hidden) { lp.hidden = true; lb.setAttribute("aria-expanded", false); lb.focus(); } });
+  const lt = $(".sgm-ltime"), ls = $(".sgm-lspread"), li = $(".sgm-limg");
+  const applyLayout = () => {
+    const time = Math.pow(2, +lt.value), spread = Math.pow(2, +ls.value);
+    $(".sgm-ltime + output").textContent = time.toFixed(time < 1 ? 2 : 1) + "×";
+    $(".sgm-lspread + output").textContent = spread.toFixed(spread < 1 ? 2 : 1) + "×";
+    if (!viewOK) return;
+    view.setLayout({ time, spread, images: li.checked ? 1 : 0.22 });
+    view.autoFit(...fitRange());
+  };
+  lt.addEventListener("input", applyLayout);
+  ls.addEventListener("input", applyLayout);
+  li.addEventListener("change", applyLayout);
+  $(".sgm-lreset").addEventListener("click", () => { lt.value = 0; ls.value = 0; li.checked = true; applyLayout(); });
   // 2D canvas hover
   const cv = $(".sgm-canvas");
   cv.addEventListener("pointermove", (e) => hover2d(e));
@@ -237,7 +321,7 @@ function markSeg(seg, k) {
 function arrowNav(seg) {
   seg.addEventListener("keydown", (e) => {
     if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
-    const bs = $$("button", seg), i = bs.indexOf(document.activeElement);
+    const bs = $$("button:not(:disabled)", seg), i = bs.indexOf(document.activeElement);
     if (i < 0) return;
     const j = (i + (e.key === "ArrowRight" ? 1 : bs.length - 1)) % bs.length;
     bs[j].focus(); bs[j].click(); e.preventDefault();
@@ -245,56 +329,203 @@ function arrowNav(seg) {
 }
 function setLevel(k) {
   if (k === S.level) return;
+  setPlaying(false);
   S.level = k;
   S.pin = null;
   markSeg($(".sgm-levels"), k);
-  stopFgal();
+  stopFgal(); stopPpr();
+  if (k === "retrieval") { S.rstep = "payload"; S.it = 10; }
+  if (k === "management") { const m = mgAt(S.t); S.mstep = m && mgCats(m).capacity.length ? "capacity" : "before"; }
+  if (k === "pipeline") { S.stage = "insert"; S.ins = "before"; }
+  syncBeats(k === "pipeline");
   update(true);
 }
-function setT(t) {
-  S.t = Math.max(0, Math.min(IDX.num_frames - 1, t));
-  $(".sgm-scrub").value = S.t;
+async function setT(t) {
+  t = Math.max(0, Math.min(IDX.num_frames - 1, t));
+  S.t = t;
+  $(".sgm-scrub").value = t;
+  await ensureDet(t);
+  if (S.t !== t) return;
+  syncBeats();
+  update();
+}
+async function jump(key) {
+  const t = R.J.jumps[key], want = JUMPS.find((j) => j[0] === key)[2];
+  if (t == null) return;
+  setPlaying(false);
+  stopFgal(); stopPpr();
+  S.pin = null;
+  S.t = t;
+  $(".sgm-scrub").value = t;
+  await ensureDet(t);
+  if (want.mstep) {     // the management step that removed the most nodes
+    const m = mgAt(t), c = m && mgCats(m);
+    if (c) S.mstep = ["orphan", "redundancy", "capacity"].reduce((a, b) => (c[b].length > c[a].length ? b : a), "capacity");
+  }
+  if (S.level === "pipeline") { S.stage = want.stage; if (want.rstep) { S.rstep = want.rstep; S.it = 10; } }
+  else if (S.level === "retrieval" && want.rstep) { S.rstep = want.rstep; S.it = 10; }
+  if (S.level === "pipeline" && want.stage === "manage" && !mgAt(t)) S.stage = "insert";
+  syncBeats();
   update();
 }
 
-// play ------------------------------------------------------------------------------------------
-let playTimer = 0;
-function setPlaying(on) {
+// ------------------------------------------------------------------------------------------- beats (playback)
+// Every level is played as a list of beats per tracking frame; a beat sets some fields of S and lasts `dur`
+// milliseconds at 1x. Play walks the beats (then the next frame); step back / forward move by one beat.
+const P = { t: -1, level: "", detail: "", beats: [], i: 0, timer: 0, stopAtEnd: false };
+function rBeats(t, compact) {
+  const d = retData(t), out = [];
+  const add = (rstep, dur, it) => out.push({ set: { stage: "retrieve", rstep, it: it ?? 10 }, dur });
+  const D = det(t);
+  if (!d || !d.ppr) { add("route", 1400); if (D && D.ret && D.ret.pay) add("payload", 1600); return out; }
+  const f = compact ? 0.7 : 1, n = d.ret.ppr.count;
+  add("route", 1500 * f); add("seeds", 1500 * f);
+  for (let i = 0; i < n; i++) add("ppr", i === n - 1 ? 1000 * f : compact ? 240 : 420, i);
+  add("extract", 1500 * f); add("consolidate", 1700 * f); add("payload", 2200 * f);
+  return out;
+}
+function mFired(t) {
+  const m = mgAt(t);
+  if (!m) return null;
+  const c = mgCats(m);
+  return MORDER.filter((k) => (k === "orphan" ? c.orphan.length : k === "redundancy" ? c.redundancy.length
+    : k === "capacity" ? c.capacity.length : k === "downsample" ? (m.ds ? 1 : 0) : 0));
+}
+function mBeats(t, mode) {
+  const fired = mFired(t);
+  const add = (mstep, dur) => ({ set: { stage: "manage", mstep }, dur });
+  if (!fired) return mode === "level" ? [add("before", 1200)] : [];
+  if (mode === "level") return ["before", ...fired, "after"].map((k) => add(k, 1500));
+  if (mode === "brief") return fired.length ? [add("after", 1100)] : [];
+  return fired.length ? [...fired, "after"].map((k) => add(k, 1200)) : [add("after", 700)];
+}
+function pBeats(t) {
+  const brief = S.detail === "brief", out = [];
+  const has = R.frames[t].ins.length > 0;
+  if (!has) out.push({ set: { stage: "insert", ins: "after" }, dur: 700 });
+  else if (brief) out.push({ set: { stage: "insert", ins: "after" }, dur: 1100 });
+  else out.push({ set: { stage: "insert", ins: "before" }, dur: 800 }, { set: { stage: "insert", ins: "after" }, dur: 1200 });
+  out.push(...mBeats(t, brief ? "brief" : "pipe"));
+  out.push({ set: { stage: "partition" }, fgal: !brief, dur: brief ? 800 : 2000 });
+  if (brief) {
+    const D = det(t), d = retData(t);
+    out.push({ set: { stage: "retrieve", rstep: d && d.ppr ? "payload" : D && D.ret && D.ret.pay ? "payload" : "route", it: 10 }, dur: 1700 });
+  } else out.push(...rBeats(t, true));
+  return out;
+}
+function beatsOf(t) {
+  if (!det(t)) return [{ dur: 300 }];
+  switch (S.level) {
+    case "growth": return [{ dur: 170 }];
+    case "partition": return [{ fgal: true, dur: 2600 }];
+    case "retrieval": return rBeats(t, false);
+    case "management": return mBeats(t, "level");
+    default: return pBeats(t);
+  }
+}
+function syncBeats(reset) {        // rebuild the beat list of S.t and find the beat matching S
+  P.t = S.t; P.level = S.level; P.detail = S.detail;
+  P.beats = beatsOf(S.t);
+  if (reset) { P.i = 0; Object.assign(S, P.beats[0].set || {}); return; }
+  const score = (b) => {
+    const s = b.set || {};
+    let x = 0;
+    for (const [k, v] of Object.entries(s)) if (S[k] === v) x += k === "it" ? 1 : 4; else if (k === "stage") x -= 100;
+    return x;
+  };
+  let best = 0, bs = -1e9;
+  P.beats.forEach((b, i) => { const s = score(b); if (s > bs) { bs = s; best = i; } });
+  P.i = best;               // S keeps what the user chose, even if no beat matches it exactly
+}
+function applyBeat(i) {
+  const prev = P.beats[P.i];
+  P.i = i;
+  const b = P.beats[i];
+  const onlyIt = prev && prev !== b && prev.set && b.set && prev.set.rstep === "ppr" && b.set.rstep === "ppr" && prev.set.stage === b.set.stage;
+  Object.assign(S, b.set || {});
+  update(false, onlyIt);
+  if (b.fgal != null) {
+    const f = S.level === "partition" ? focusFrame() : S.t;
+    startFgal(f, b.fgal && !reduce ? (b.dur * 0.85) / S.speed : 0);
+  }
+}
+let stepping = false;
+async function stepBy(dir) {
+  if (stepping) return true;
+  if (P.t !== S.t || P.level !== S.level || P.detail !== S.detail) syncBeats();
+  const i = P.i + dir;
+  if (i >= 0 && i < P.beats.length) { applyBeat(i); return true; }
+  const t = S.t + dir;
+  if (t < 0 || t >= IDX.num_frames) return false;
+  stepping = true;
+  try { await ensureDet(t); } finally { stepping = false; }
+  S.t = t;
+  $(".sgm-scrub").value = t;
+  P.t = t;
+  P.beats = beatsOf(t);
+  P.i = -1;
+  applyBeat(dir > 0 ? 0 : P.beats.length - 1);
+  // keep the next chunk warm while playing
+  if (t + 3 < IDX.num_frames) ensureDet(t + 3).catch(() => {});
+  return true;
+}
+function setPlaying(on, stopAtEnd) {
   S.playing = on;
+  P.stopAtEnd = !!stopAtEnd;
   const b = $(".sgm-play");
   b.classList.toggle("playing", on);
   b.setAttribute("aria-label", on ? "Pause" : "Play");
-  clearTimeout(playTimer);
-  if (on) {
-    if (S.t >= IDX.num_frames - 1) setT(S.level === "retrieval" ? 7 : 0);
-    schedule();
+  const pa = $(".sgm-playall");
+  if (pa) pa.classList.toggle("playing", on && P.stopAtEnd);
+  clearTimeout(P.timer);
+  if (!on) return;
+  stopPpr();
+  if (P.t !== S.t || P.level !== S.level || P.detail !== S.detail) syncBeats();
+  if (S.t >= IDX.num_frames - 1 && P.i >= P.beats.length - 1) {     // at the very end: start over
+    setT(S.level === "retrieval" || S.level === "pipeline" ? R.J.jumps.first_retrieval ?? 0 : 0).then(() => { syncBeats(true); update(); schedule(); });
+    return;
   }
+  schedule();
 }
 function schedule() {
-  clearTimeout(playTimer);
+  clearTimeout(P.timer);
   if (!S.playing) return;
-  if (S.level === "partition" && fgal.running) return;      // the FGAL replay calls schedule() when it ends
-  const dt = { growth: 150, partition: 500, retrieval: 1100, management: 1100 }[S.level];
-  playTimer = setTimeout(() => {
-    if (S.t >= IDX.num_frames - 1) { setPlaying(false); return; }
-    setT(S.t + 1);
+  const b = P.beats[P.i];
+  P.timer = setTimeout(async () => {
+    if (!S.playing) return;
+    if (P.stopAtEnd && P.i >= P.beats.length - 1) { setPlaying(false); return; }
+    const ok = await stepBy(1);
+    if (!ok) { setPlaying(false); return; }
     schedule();
-  }, dt);
+  }, (b ? b.dur : 300) / S.speed);
+}
+function playAllSteps() {           // retrieval: the whole sequence of this frame, from Route to Payload
+  if (S.playing && P.stopAtEnd) { setPlaying(false); return; }
+  setPlaying(false);
+  stopPpr();
+  syncBeats(true);
+  update();
+  setPlaying(true, true);
 }
 
 // ------------------------------------------------------------------------------------------- focus frame
+function eff() {                    // which view the current state shows
+  if (S.level !== "pipeline") return S.level;
+  return { insert: "insert", manage: "management", partition: "qpart", retrieve: "retrieval" }[S.stage];
+}
 function focusFrame() {
   if (S.pin != null) return S.pin;
-  const t = S.t;
-  if (S.level === "partition") {
+  const t = S.t, e = eff();
+  if (e === "partition") {
     for (let u = t; u >= 0; u--) { const ins = R.frames[u].ins; if (ins.length) return ins[ins.length - 1]; }
     return t;
   }
-  if (S.level === "management") {
+  if (e === "insert") { const ins = R.frames[t].ins; return ins.length ? ins[ins.length - 1] : t; }
+  if (e === "management") {
     const m = mgAt(t);
     if (m) {
       const cat = mgCats(m);
-      const cur = curMStep(m);
+      const cur = S.mstep;
       const pool = cur && cat[cur] && cat[cur].length ? cat[cur] : [...cat.orphan, ...cat.redundancy, ...cat.capacity];
       if (pool.length) {
         const cnt = new Map();
@@ -306,7 +537,12 @@ function focusFrame() {
   }
   return t;
 }
-const mgAt = (t) => (R.frames[t].mg || [])[0] || null;
+function mgAt(t) {
+  const D = det(t);
+  const m = D && D.mg ? D.mg[0] : null;
+  if (m && !m._buf) m._buf = D.buf;
+  return m;
+}
 function mgCats(m) {
   if (m._cats) return m._cats;
   const anchorOf = new Map();
@@ -318,26 +554,35 @@ function mgCats(m) {
   m._cats = cats;
   return cats;
 }
-function curMStep(m) { return S.mstep; }
 
 // ------------------------------------------------------------------------------------------- main update
+let pendingUpdate = 0;
 function update(instant, keepInfo) {
   if (!R) return;
   const t = S.t;
   const fps = IDX.fps;
   $(".sgm-tlabel").innerHTML = `frame <b>${t}</b> / ${IDX.num_frames - 1} <span>· ${fmtS(t, fps)}</span>`;
   $(".sgm-scrub").setAttribute("aria-valuetext", `frame ${t}, ${fmtS(t, fps)}`);
+  if (!det(t)) {                  // details of this chunk are on their way
+    root.classList.add("sgm-busy");
+    const my = ++pendingUpdate;
+    ensureDet(t).then(() => { if (my === pendingUpdate && S.t === t) { syncBeats(); update(instant, keepInfo); } }, () => {});
+    return;
+  }
+  root.classList.remove("sgm-busy");
+  const ci = chunkOf(t);
+  if (t % IDX.chunk >= IDX.chunk - 3 && ci + 1 <= R.J.nchunks - 1) loadDetail(ci + 1).catch(() => {});
   $(".sgm-caption").textContent = LEVELS[S.level].cap;
   root.dataset.level = S.level;
   const vis = (lastVis = computeVisual());
   if (viewOK) {
-    view.autoFit(fitFrame());
+    view.autoFit(...fitRange());
     view.setState(vis, instant);
     view.setNowLabel(vis.nowLabel || "");
   }
   renderCounts(vis);
   renderLegend();
-  if (keepInfo) refreshIter(); else renderInfo(vis);
+  if (keepInfo && $(".sgm-itlab")) refreshIter(); else renderInfo(vis);
   draw2d();
 }
 
@@ -350,7 +595,7 @@ function baseVisual(k, t) {
     nodeColor.set(st.fg[i] ? LIN.orange : LIN.slate, i * 3);
   }
   const edges = {};
-  const EA = { spatial: 0.2, similarity: 0.7, temporal: 0.5 };
+  const EA = { spatial: 0.22, similarity: 0.7, temporal: 0.5 };
   const EC = { spatial: LIN.ink, similarity: LIN.indigo, temporal: LIN.orangeD };
   for (const [key, E] of Object.entries(R.edgeSets)) {
     const M = E.a.length, alpha = new Float32Array(M), rgb = new Float32Array(M * 3);
@@ -360,16 +605,18 @@ function baseVisual(k, t) {
     }
     edges[key] = { alpha, rgb };
   }
+  // planes: only every stride-th frame carries a thumbnail; the others are drawn only when they matter
   const nf = IDX.num_frames, planeAlpha = new Float32Array(nf), outlines = [];
+  const stride = IDX.atlas.stride || 1;
   for (let f = 0; f < nf; f++) {
-    if (R.insEv[f] <= k) { planeAlpha[f] = 0.13; outlines.push([f, HEX.plane, 0.22]); }
+    if (R.insEv[f] <= k && f % stride === 0) { planeAlpha[f] = 0.07; outlines.push([f, HEX.plane, 0.11]); }
   }
   const fr = R.frames[t];
   for (const f of fr.short || []) if (!(R.insEv[f] <= k)) { planeAlpha[f] = 0.4; outlines.push([f, HEX.green, 0.85]); }
   planeAlpha[t] = 0.85;
   outlines.push([t, HEX.orangeD, 1]);
   outlines.push(["anchor", HEX.blue, 0]);
-  return { st, k, nodeScale, nodeColor, edges, planeAlpha, outlines, links: [], anchors: [], nowFrame: t, nowLabel: "now" };
+  return { st, k, nodeScale, nodeColor, edges, planeAlpha, outlines, links: [], anchors: [], halos: [], nowFrame: t, nowLabel: "now" };
 }
 
 function dimAll(v, keep) {      // grey out every live node not in `keep`
@@ -381,40 +628,74 @@ function dimAll(v, keep) {      // grey out every live node not in `keep`
   for (const e of Object.values(v.edges)) for (let j = 0; j < e.alpha.length; j++) e.alpha[j] *= 0.25;
   for (let f = 0; f < v.planeAlpha.length; f++) if (f !== S.t) v.planeAlpha[f] *= 0.5;
 }
+const bold = (v, f, hex) => { v.outlines.push([f, hex, 1], [f, hex, 0.8, 0.975]); };
 
 function computeVisual() {
   const t = S.t;
   const k = R.kEnd[t];
-  if (S.level === "growth") return baseVisual(k, t);
-  if (S.level === "partition") {
+  const e = eff();
+  if (e === "growth") { const v = baseVisual(k, t); v.focus = S.pin ?? t; return v; }
+  if (e === "partition" || e === "qpart") {
     const v = baseVisual(k, t);
-    const f = focusFrame();
-    const keep = new Set(R.byFrameNodes[f]);
+    const f = e === "qpart" ? t : focusFrame();
+    const keep = e === "qpart" ? new Set() : new Set(R.byFrameNodes[f]);
     dimAll(v, keep);
     for (const i of keep) v.nodeScale[i] *= 1.35;
-    for (const [key, E] of Object.entries(R.edgeSets)) {
-      const e = v.edges[key];
-      for (let j = 0; j < E.a.length; j++) if (keep.has(E.a[j]) && keep.has(E.b[j]) && eAlive(E, j, k)) e.alpha[j] = 0.8;
-    }
-    if (f !== t) { v.planeAlpha[f] = 0.8; v.outlines.push([f, HEX.orange, 1]); }
+    if (keep.size) lightEdges(v, keep, k, 0.8);
+    if (f !== t) { v.planeAlpha[f] = 0.8; bold(v, f, HEX.orange); } else bold(v, t, HEX.orangeD);
     v.focus = f;
     return v;
   }
-  if (S.level === "retrieval") return retrievalVisual(k, t);
+  if (e === "insert") return insertVisual(t);
+  if (e === "retrieval") return retrievalVisual(k, t);
   return managementVisual(t);
+}
+
+function insertVisual(t) {
+  const fr = R.frames[t], ins = fr.ins;
+  const k0 = fr.ev ? fr.ev[0] - 1 : R.kEnd[t];
+  if (!ins.length) { const v = baseVisual(k0, t); v.focus = S.pin ?? t; return v; }
+  const g = ins[ins.length - 1];
+  if (S.ins === "before") {
+    const v = baseVisual(k0, t);
+    v.planeAlpha[g] = 0.7;
+    bold(v, g, HEX.green);
+    v.focus = S.pin ?? g;
+    return v;
+  }
+  const kI = R.insK[t];
+  const v = baseVisual(kI, t);
+  const fresh = new Set();
+  for (const i of v.st.live) if (R.birth[i] >= fr.ev[0] && R.birth[i] <= kI) fresh.add(i);
+  dimAll(v, fresh);
+  for (const i of fresh) v.nodeScale[i] *= 1.6;
+  for (const [key, E] of Object.entries(R.edgeSets)) {
+    const e = v.edges[key];
+    for (let j = 0; j < E.a.length; j++) if (E.birth[j] >= fr.ev[0] && E.birth[j] <= kI && eAlive(E, j, kI)) e.alpha[j] = key === "temporal" ? 0.95 : 0.85;
+  }
+  v.planeAlpha[g] = 0.7;
+  bold(v, g, HEX.orange);
+  v.focus = S.pin ?? g;
+  v.fresh = fresh;
+  return v;
 }
 
 // ------------------------------------------------------------------------------------------- retrieval
 function retData(t) {
-  const ret = R.frames[t].ret;
+  const D = det(t);
+  const ret = D && D.ret;
   if (!ret) return null;
   if (ret._d) return ret._d;
-  const b = R.buf, d = { ret };
-  if (ret.cand) d.cand = { ids: tv(b, ret.cand.ids), sc: tv(b, ret.cand.sc), br: tv(b, ret.cand.br) };
+  const b = D.buf, d = { ret };
+  if (ret.cand) {
+    d.cand = { ids: tv(b, ret.cand.ids), sc: tv(b, ret.cand.sc), br: tv(b, ret.cand.br) };
+    d.candIdx = new Map(Array.from(d.cand.ids, (n, j) => [n, j]));
+  }
   if (ret.ppr) {
     const p = ret.ppr;
     d.ppr = { final: tv(b, p.final), itIdx: tv(b, p.it_idx), itVal: tv(b, p.it_val), sel: tv(b, p.sel), selsc: tv(b, p.selsc) };
     d.seedSet = new Set(p.seeds);
+    d.selIdx = new Map(Array.from(d.ppr.sel, (n, j) => [n, j]));
   }
   if (ret.cons) d.owner = tv(b, ret.cons.owner);
   ret._d = d;
@@ -422,30 +703,53 @@ function retData(t) {
 }
 function pprValues(t, it) {      // Map node -> relevance at iteration `it` (top-k for intermediate iterates, all for the last)
   const d = retData(t), p = d.ret.ppr, st = stateAt(R, R.kEnd[t]);
+  if (d._pv && d._pv.it === it) return d._pv;
   const m = new Map();
+  let out;
   if (it >= p.count - 1) {
     for (let j = 0; j < d.ppr.final.length; j++) { const v = deLog(d.ppr.final[j], p.fmax); if (v > 0) m.set(st.live[j], v); }
-    return { m, vmax: p.fmax, full: true };
+    out = { m, vmax: p.fmax, full: true, it };
+  } else {
+    const k = p.k, vmax = p.it_max[it];
+    for (let j = 0; j < k; j++) {
+      const v = deLog(d.ppr.itVal[it * k + j], vmax);
+      if (v > 0) m.set(st.live[d.ppr.itIdx[it * k + j]], v);
+    }
+    out = { m, vmax, full: false, it };
   }
-  const k = p.k, vmax = p.it_max[it];
-  for (let j = 0; j < k; j++) {
-    const v = deLog(d.ppr.itVal[it * k + j], vmax);
-    if (v > 0) m.set(st.live[d.ppr.itIdx[it * k + j]], v);
-  }
-  return { m, vmax, full: false };
+  d._pv = out;
+  return out;
 }
 const logNorm = (v, vmax, dec = 3) => Math.max(0, Math.min(1, (Math.log10(v / vmax) + dec) / dec));
+
+function nativeFrames(d) {           // frames of the native recency memory in the payload
+  const out = [];
+  for (const row of (d && d.ret.pay ? d.ret.pay.rows : [])) if (row.role === "cond" || row.role === "middle" || row.role === "short") for (const f of row.frames) out.push([f, row.role]);
+  return out;
+}
+function anchorGrid(n) {             // n Anchor diamonds laid out on the Anchor bank (positions are not recorded)
+  const ar = IDX.hw[1] / IDX.hw[0];
+  const nx = Math.max(1, Math.ceil(Math.sqrt(n * ar))), ny = Math.max(1, Math.ceil(n / nx));
+  const out = [];
+  for (let i = 0; i < n; i++) out.push([0.1 + 0.8 * ((i % nx) + 0.5) / nx, 0.1 + 0.8 * (Math.floor(i / nx) + 0.5) / ny, 0.055]);
+  return out;
+}
 
 function retrievalVisual(k, t) {
   const v = baseVisual(k, t);
   const d = retData(t);
   v.focus = S.pin ?? t;
-  if (!d || !d.ppr) { dimAll(v); return v; }
+  const si = RORDER.indexOf(S.rstep);
+  if (!d || !d.ppr) {
+    dimAll(v);
+    if (si === 5 && d) payloadMarks(v, d, k);
+    return v;
+  }
   const p = d.ret.ppr;
-  const step = S.rstep;
   const R2 = (i) => nodeR(R, i, v.st.ntok[i]);
-  if (step === "route") { dimAll(v); return v; }
-  if (step === "seeds") {
+  if (si === 0) { dimAll(v); return v; }
+  if (si >= 1) v.halos = p.seeds.map((i) => [i, HEX.indigo, si === 1 ? 1.25 : 2.2]);
+  if (si === 1) {
     const keep = new Set(d.cand.ids);
     dimAll(v, keep);
     const n = d.cand.ids.length, hi = d.cand.sc[0], lo = d.cand.sc[n - 1];
@@ -454,68 +758,72 @@ function retrievalVisual(k, t) {
       v.nodeColor.set(rampLin(0.15 + 0.8 * x), i * 3);
       v.nodeScale[i] = R2(i) * (0.9 + 0.7 * x);
     }
-    for (const i of p.seeds) { v.nodeColor.set(LIN.indigo, i * 3); v.nodeScale[i] = R2(i) * 2.6; }
+    for (const i of p.seeds) { v.nodeColor.set(LIN.indigo, i * 3); v.nodeScale[i] = R2(i) * 2.2; }
     return v;
   }
-  if (step === "ppr") {
+  if (si === 2) {
     const { m, vmax } = pprValues(t, S.it);
     // highlight nodes within ~2 decades of the maximum; the long tail of tiny relevance stays grey
     const keep = new Set();
     for (const [i, val] of m) if (logNorm(val, vmax) > 0.3) keep.add(i);
+    for (const i of p.seeds) keep.add(i);
     dimAll(v, keep);
     for (const i of keep) {
-      const x = logNorm(m.get(i), vmax);
+      const x = m.has(i) ? logNorm(m.get(i), vmax) : 0.3;
       v.nodeColor.set(rampLin(x), i * 3);
       v.nodeScale[i] = R2(i) * (0.8 + 1.9 * x);
     }
-    if (S.it === 0) for (const i of p.seeds) v.nodeColor.set(LIN.indigo, i * 3);
     lightEdges(v, keep, k, 0.35);
     return v;
   }
   const sel = Array.from(d.ppr.sel);
-  const selSet = new Set(sel);
-  if (step === "extract") {
-    dimAll(v, selSet);
+  const own = d.owner;
+  // faint PPR glow of relevant nodes that were not extracted (the earlier step stays visible)
+  const glow = new Set();
+  if (si <= 4) {
+    const { m, vmax } = pprValues(t, p.count - 1);
+    for (const [i, val] of m) if (logNorm(val, vmax) > 0.45 && !d.selIdx.has(i)) glow.add(i);
+  }
+  const keep = new Set([...sel, ...glow, ...p.seeds]);
+  dimAll(v, keep);
+  for (const i of glow) { v.nodeColor.set(LIN.orangeL, i * 3); v.nodeScale[i] = R2(i) * 0.75; }
+  for (const i of p.seeds) if (!d.selIdx.has(i)) { v.nodeColor.set(LIN.dim, i * 3); v.nodeScale[i] = R2(i) * 0.8; }
+  if (si === 3) {
     sel.forEach((i, j) => {
       const x = logNorm((d.ppr.selsc[j] / 65535) * p.fmax, p.fmax);
-      const ex = d.owner && d.owner[j] === -1;
-      v.nodeColor.set(ex ? LIN.grayB : LIN.blue, i * 3);
-      v.nodeScale[i] = R2(i) * (ex ? 0.9 : 1.3 + 1.0 * x);
+      const ex = own && own[j] === -1;
+      v.nodeColor.set(ex ? LIN.green : LIN.orange, i * 3);
+      v.nodeScale[i] = R2(i) * (ex ? 1.1 : 1.3 + 1.0 * x);
     });
-    lightEdges(v, selSet, k, 0.4);
+    lightEdges(v, new Set(sel), k, 0.4);
     return v;
   }
-  if (step === "consolidate" || step === "payload") {
-    const own = d.owner;
-    const emitted = new Set();
-    sel.forEach((i, j) => { if (own && own[j] === i) emitted.add(i); });
-    dimAll(v, step === "consolidate" ? selSet : emitted);
-    sel.forEach((i, j) => {
-      const o = own ? own[j] : i;
-      if (o === i) { v.nodeColor.set(LIN.blue, i * 3); v.nodeScale[i] = R2(i) * 2.0; }
-      else if (step === "consolidate") {
-        if (o >= 0) {
-          v.nodeColor.set(LIN.blueL, i * 3);
-          v.nodeScale[i] = R2(i) * 1.2;
-          if (view) v.links.push([[...view.nodeWorld(i), ...view.nodeWorld(o)], HEX.blue, 0.55]);
-        } else { v.nodeColor.set(LIN.grayB, i * 3); v.nodeScale[i] = R2(i) * 0.8; }
-      }
-    });
-    if (step === "payload") {
-      const pay = d.ret.pay;
-      for (const row of pay.rows) {
-        if (row.role === "cond" || row.role === "middle" || row.role === "short") {
-          for (const f of row.frames) {
-            v.planeAlpha[f] = Math.max(v.planeAlpha[f], row.role === "short" ? 0.6 : 0.45);
-            v.outlines.push([f, HEX.green, 1]);
-          }
-        }
-      }
-      v.outlines.push(["anchor", HEX.blue, 0.9]);
-    }
-    return v;
-  }
+  // consolidate / payload
+  sel.forEach((i, j) => {
+    const o = own ? own[j] : i;
+    if (o === -1) { v.nodeColor.set(LIN.green, i * 3); v.nodeScale[i] = R2(i) * 1.1; }
+    else if (o === i) { v.nodeColor.set(LIN.orange, i * 3); v.nodeScale[i] = R2(i) * 2.0; }
+    else if (si === 4 && o >= 0) {
+      v.nodeColor.set(LIN.orangeL, i * 3);
+      v.nodeScale[i] = R2(i) * 1.15;
+      v.links.push([i, o, HEX.orangeD, 0.6]);
+    } else { v.nodeColor.set(LIN.dim, i * 3); v.nodeScale[i] = R2(i) * 0.7; }
+  });
+  if (si === 5) payloadMarks(v, d, k);
   return v;
+}
+function payloadMarks(v, d, k) {
+  for (const [f, role] of nativeFrames(d)) {
+    v.planeAlpha[f] = Math.max(v.planeAlpha[f], role === "short" ? 0.6 : 0.5);
+    bold(v, f, role === "cond" ? HEX.greenD : HEX.green);
+    for (const i of R.byFrameNodes[f]) if (alive(R, i, k)) { v.nodeColor.set(LIN.green, i * 3); v.nodeScale[i] = nodeR(R, i, v.st.ntok[i]) * 1.2; }
+  }
+  const arow = d.ret.pay && d.ret.pay.rows.find((r) => r.role === "anchor");
+  if (arow) {
+    v.anchors = anchorGrid(arow.rows);
+    v.anchorToks = arow.toks || [];
+    v.outlines.push(["anchor", HEX.blue, 0.9]);
+  }
 }
 function lightEdges(v, set, k, a) {
   for (const [key, E] of Object.entries(R.edgeSets)) {
@@ -528,15 +836,14 @@ function lightEdges(v, set, k, a) {
 function utilMap(m) {
   if (m._util !== undefined) return m._util;
   if (!m.util) return (m._util = null);
-  const vals = tv(R.buf, m.util.val), st = stateAt(R, m.e - 1), mp = new Map();
+  const vals = tv(m._buf, m.util.val), st = stateAt(R, m.e - 1), mp = new Map();
   st.live.forEach((i, j) => mp.set(i, (vals[j] / 65535) * m.util.max));
   return (m._util = mp);
 }
 function managementVisual(t) {
   const m = mgAt(t);
   if (!m) { const v = baseVisual(R.kEnd[t], t); v.focus = S.pin ?? t; return v; }
-  const order = MSTEPS.map((s) => s[0]);
-  const si = order.indexOf(S.mstep);
+  const si = MORDER.indexOf(S.mstep);
   const kb = m.e - 1, ka = m.e;
   const after = S.mstep === "after";
   const v = baseVisual(after ? ka : kb, t);
@@ -586,13 +893,10 @@ function managementVisual(t) {
       v.anchors = list.map(([, p]) => p);
       v.anchorIds = list.map(([a]) => a);
       v.outlines.push(["anchor", HEX.blue, 0.9]);
-      if (view) {
-        const pos = new Map(list.map(([a], idx) => [a, idx]));
-        for (const [n, a] of cat.anchorOf) {
-          const ai = pos.get(a);
-          if (ai == null) continue;
-          v.links.push([[...view.nodeWorld(n), ...view.anchorWorldOf(v.anchors[ai])], HEX.blue, 0.35]);
-        }
+      const pos = new Map(list.map(([a], idx) => [a, idx]));
+      for (const [n, a] of cat.anchorOf) {
+        const ai = pos.get(a);
+        if (ai != null) v.links.push([n, { a: ai }, HEX.blue, 0.35]);
       }
     }
     if (S.mstep === "downsample" && m.ds) {
@@ -617,13 +921,14 @@ function managementVisual(t) {
 // ------------------------------------------------------------------------------------------- counts / legend / info
 function renderCounts(v) {
   const st = v.st, k = v.k;
-  let sp = 0, tp = 0, si = 0;
   const cnt = (E) => { let c = 0; for (let j = 0; j < E.a.length; j++) if (eAlive(E, j, k)) c++; return c; };
-  sp = cnt(R.edgeSets.spatial); tp = cnt(R.edgeSets.temporal); si = cnt(R.edgeSets.similarity);
+  const sp = cnt(R.edgeSets.spatial), tp = cnt(R.edgeSets.temporal), si = cnt(R.edgeSets.similarity);
   let frames = 0;
-  for (let f = 0; f < IDX.num_frames; f++) if (R.insEv[f] <= k) frames++;
+  for (let f = 0; f < IDX.num_frames; f++) if (R.insEv[f] <= k) {
+    for (const i of R.byFrameNodes[f]) if (alive(R, i, k)) { frames++; break; }
+  }
   const anchors = R.frames[S.t].st.anchors;
-  $(".sgm-counts").innerHTML =
+  const html =
     `<span><b>${fmt(st.live.length)}</b> nodes <small>${fmt(st.nfg)} fg · ${fmt(st.live.length - st.nfg)} bg</small></span>` +
     `<span><b>${fmt(sp)}</b> spatial edges</span>` +
     `<span><b>${fmt(tp)}</b> temporal links</span>` +
@@ -631,23 +936,23 @@ function renderCounts(v) {
     `<span title="native tokens held by the live graph nodes"><b>${fmt(st.tok)}</b> node tokens</span>` +
     `<span><b>${fmt(frames)}</b> frames in graph</span>` +
     (anchors != null ? `<span><b>${fmt(anchors)}</b> Anchors</span>` : "");
+  const el = $(".sgm-counts");
+  if (el._h !== html) { el.innerHTML = html; el._h = html; }
 }
 
 function legendItems() {
-  const base = [
-    ["dot", HEX.orange, "foreground node"], ["dot", HEX.slate, "background node"],
-  ];
-  const lv = S.level;
-  if (lv === "retrieval") {
+  const base = [["dot", HEX.orange, "foreground node"], ["dot", HEX.slate, "background node"]];
+  const e = eff();
+  if (e === "retrieval") {
     const s = S.rstep;
-    if (s === "seeds") return [["ramp", 0, "direct relevance"], ["dot", HEX.indigo, "seed"], ["dot", HEX.dim, "other node"]];
-    if (s === "ppr") return [["ramp", 0, "PPR relevance (log)"], ["dot", HEX.indigo, "seed (iteration 0)"], ["dot", HEX.dim, "low or not shown"]];
-    if (s === "extract") return [["dot", HEX.blue, "extracted"], ["dot", HEX.grayB, "excluded: frame in native memory"]];
-    if (s === "consolidate") return [["dot", HEX.blue, "representative"], ["dot", HEX.blueL, "covered"], ["line", HEX.blue, "coverage"]];
-    if (s === "payload") return [["dot", HEX.blue, "Graph-LT region"], ["box", HEX.green, "native frame (Cond / Middle / Short)"]];
+    if (s === "seeds") return [["ramp", 0, "direct relevance"], ["ring", HEX.indigo, "seed"]];
+    if (s === "ppr") return [["ramp", 0, "PPR relevance (log)"], ["ring", HEX.indigo, "seed"]];
+    if (s === "extract") return [["dot", HEX.orange, "extracted by PPR"], ["dot", HEX.green, "native memory (no PPR)"], ["dot", HEX.orangeL, "relevant, not extracted"], ["ring", HEX.indigo, "seed"]];
+    if (s === "consolidate") return [["dot", HEX.orange, "representative"], ["dot", HEX.orangeL, "covered"], ["line", HEX.orangeD, "coverage"], ["dot", HEX.green, "native memory"], ["ring", HEX.indigo, "seed"]];
+    if (s === "payload") return [["dot", HEX.orange, "Graph-LT, via PPR"], ["box", HEX.green, "native: Cond · Middle · Short"], ["diamond", HEX.blue, "Anchor"], ["ring", HEX.indigo, "seed"]];
     return [["dot", HEX.dim, "graph node"], ["box", HEX.orangeD, "query frame"]];
   }
-  if (lv === "management") {
+  if (e === "management") {
     const s = S.mstep;
     const out = s === "after" ? base.slice() : [["ramp", 0, "utility"]];
     if (["orphan", "redundancy", "capacity"].includes(s)) out.push(["dot", HEX.red, "removed at this step"]);
@@ -656,7 +961,10 @@ function legendItems() {
     if (s === "after") out.push(["line", HEX.indigo, "edge added by repair"]);
     return out;
   }
-  if (lv === "partition") return [...base, ["box", HEX.orange, "partitioned frame"]];
+  if (e === "insert") return S.ins === "before" ? [...base, ["box", HEX.green, "frame leaving the Short FIFO"]]
+    : [...base, ["box", HEX.orange, "inserted frame (new nodes enlarged)"]];
+  if (e === "partition") return [...base, ["box", HEX.orange, "partitioned frame"]];
+  if (e === "qpart") return [["dot", HEX.dim, "graph node"], ["box", HEX.orangeD, "frame t, partitioned"]];
   return [...base, ["box", HEX.orangeD, "current frame"], ["box", HEX.green, "Short FIFO (not yet in graph)"]];
 }
 function renderLegend() {
@@ -666,153 +974,217 @@ function renderLegend() {
       : `<i class="${kind}" style="--c:${css(hex)}"></i>`;
     return `<span>${sw}${txt}</span>`;
   }).join("");
-  const e = R.final;
   const layer = (key, cls, txt, n) =>
     `<button type="button" data-layer="${key}" aria-pressed="${$(`.sgm-legend [data-layer="${key}"]`)?.getAttribute("aria-pressed") ?? "true"}"><i class="${cls}"></i>${txt}${n === 0 ? " <small>(none in this video)</small>" : ""}</button>`;
-  $(".sgm-legend").innerHTML = `<div class="items">${it}</div><div class="layers" role="group" aria-label="Edge types">` +
+  const html = `<div class="items">${it}</div><div class="layers" role="group" aria-label="Edge types">` +
     layer("spatial", "l-solid", "spatial", 1) + layer("temporal", "l-dash", "temporal", 1) +
     layer("similarity", "l-dot", "similarity", R.edgeSets.similarity.a.length) + "</div>";
+  const el = $(".sgm-legend");
+  if (el._h !== html) { el.innerHTML = html; el._h = html; }
 }
 
 function stepSeg(steps, cur, cls, disabled) {
   return `<div class="seg sgm-steps ${cls}" role="group" aria-label="Step">` + steps.map(([k, name], i) =>
     `<button type="button" data-k="${k}" class="${k === cur ? "on" : ""}" aria-pressed="${k === cur}" ${disabled && disabled(k) ? "disabled" : ""}><span class="n">${i + 1}</span>${name}</button>`).join("") + "</div>";
 }
+const kv = (a) => `<p class="sgm-kv">${a.filter(Boolean).map((x) => `<span>${x}</span>`).join("")}</p>`;
 
 function renderInfo(v) {
   const box = $(".sgm-info");
-  const t = S.t, fr = R.frames[t], fps = IDX.fps;
+  const t = S.t;
   const lv = S.level;
   let h = "";
-  if (lv === "growth") {
-    const ins = fr.ins;
-    const ev = fr.ev;
-    let add = 0, rem = 0;
-    if (ev) for (let i = 0; i < R.N; i++) { if (R.birth[i] >= ev[0] && R.birth[i] < ev[1]) add++; if (R.death[i] >= ev[0] && R.death[i] < ev[1]) rem++; }
-    h += `<p class="sgm-now">${ins.length
-      ? `Frame <b>${ins.join(", ")}</b> leaves the Short FIFO and enters the graph: <b>+${add}</b> nodes${rem ? `, <b>−${rem}</b> removed by management` : ""}.`
-      : t === 0 ? "Frame 0 is the conditioning frame. It enters the graph once the first prediction arrives." : "No frame enters the graph at this step."}</p>`;
-    h += `<p class="note">Frame <b>${t}</b> is being tracked. A frame enters the graph only when it leaves the Short FIFO, so graph frames lag the tracked frame. Hover a node for its region; click a plane or node to show that frame on the right.</p>`;
-    if (S.run === "demo") h += capNote();
-  } else if (lv === "partition") {
-    const f = v.focus, P = IDX.frames[f];
-    h += `<div class="sgm-fgal"><button type="button" class="btn small ghost sgm-replay">Replay merges</button>
-      <div class="sgm-prog" aria-hidden="true"><i></i></div><span class="sgm-phase"></span></div>`;
-    const nodesF = R.byFrameNodes[f];
-    const nfg = nodesF.filter((i) => R.fg0[i]).length;
-    h += `<p class="note">Frame <b>${f}</b>: ${fmt(P.m)} merges turn 5,184 cells into <b>${P.n}</b> regions (FGAL threshold ${P.thr}, minimum region ${P.min} cells). ` +
-      (R.insT[f] >= 0 ? `They became <b>${nodesF.length}</b> nodes (${nfg} foreground) when the frame entered the graph at tracking frame ${R.insT[f]}.` : "This frame never entered the graph.") + "</p>";
-  } else if (lv === "retrieval") {
-    const d = retData(t);
-    const rt = fr.rt;
-    const off = !d || !d.ppr;
-    h += stepSeg(RSTEPS, S.rstep, "r", (k) => off && k !== "route" && k !== "payload");
-    const stepTxt = RSTEPS.find((s) => s[0] === S.rstep)[2];
-    h += `<p class="note sgm-steptext">${stepTxt}</p>`;
-    if (rt) {
-      const cs = { warmup: "warm-up", mixed: "mixed", all_unstable: "all unstable", all_stable: "all stable" }[rt.case] || rt.case;
-      const nu = (rt.uns || []).length, nr = rt.stab ? rt.stab.length : IDX.frames[t].n;
-      h += `<p class="sgm-kv"><span>routing <b>${cs}</b></span><span><b>${nu}</b> of ${nr} regions unstable</span></p>`;
-      if (rt.case === "warmup") h += `<p class="note">Warm-up: fewer than ${rt.hist} history frames, so no stability check yet; every region is routed.</p>`;
-    }
-    if (off) h += `<p class="note">${fr.ret ? "Graph-LT retrieval is not active at this frame (the graph is still empty or too young)." : "No retrieval at this frame."}</p>`;
-    else h += retrievalDetail(d, t);
-  } else {
-    const m = mgAt(t);
-    if (!m) h += `<p class="note">No frame enters the graph at tracking frame ${t}, so there is no management step.</p>`;
-    else {
-      const cat = mgCats(m);
-      const has = { before: 1, after: 1, orphan: cat.orphan.length, redundancy: cat.redundancy.length,
-        capacity: cat.capacity.length || (m.cap && m.cap.trig), downsample: m.ds ? 1 : 0 };
-      h += stepSeg(MSTEPS, S.mstep, "m", null);
-      h += `<p class="note sgm-steptext">${MSTEPS.find((s) => s[0] === S.mstep)[2]}</p>`;
-      h += mgDetail(m, cat, has);
-    }
-    if (S.run === "paper") h += `<p class="note">With the paper budgets the graph of this short clip stays mostly below the trigger; switch to <i>Reduced capacity (demo)</i> to see management at almost every frame.</p>`;
-  }
+  if (lv === "pipeline") h += pipelineInfo(v);
+  else if (lv === "growth") h += insertText(t) + `<p class="note">Frame <b>${t}</b> is being tracked. A frame enters the graph only when it leaves the Short FIFO, so graph frames lag the tracked frame. Hover a node for its region; click a plane or node to show that frame on the right.</p>`;
+  else if (lv === "partition") h += partitionInfo(v.focus, true);
+  else if (lv === "retrieval") h += retrievalInfo(t, false);
+  else h += managementInfo(t, false);
   box.innerHTML = h;
-  // wire step buttons
+  // wire controls
   const rs = $(".sgm-steps.r", box);
   if (rs) rs.addEventListener("click", (e) => {
     const b = e.target.closest("button"); if (!b || b.disabled) return;
+    setPlaying(false);
     S.rstep = b.dataset.k;
+    if (S.level === "pipeline") S.stage = "retrieve";
+    S.it = 10;
+    syncBeats();
     if (S.rstep === "ppr") startPpr();
     update();
   });
   const ms = $(".sgm-steps.m", box);
   if (ms) ms.addEventListener("click", (e) => {
-    const b = e.target.closest("button"); if (!b) return;
+    const b = e.target.closest("button"); if (!b || b.disabled) return;
+    setPlaying(false);
     S.mstep = b.dataset.k;
+    if (S.level === "pipeline") S.stage = "manage";
+    syncBeats();
     update();
   });
-  for (const s of $$(".sgm-steps", box)) arrowNav(s);
+  const sg = $(".sgm-stages", box);
+  if (sg) sg.addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b || b.disabled) return;
+    setPlaying(false);
+    const i = P.beats.findIndex((x) => x.set && x.set.stage === b.dataset.k);
+    if (i >= 0) applyBeat(i);
+  });
+  const dm = $(".sgm-detail", box);
+  if (dm) dm.addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b || b.dataset.k === S.detail) return;
+    S.detail = b.dataset.k;
+    const playing = S.playing;
+    setPlaying(false);
+    syncBeats();
+    update();
+    if (playing) setPlaying(true);
+  });
+  for (const s of $$(".sgm-steps, .sgm-stages, .sgm-detail", box)) arrowNav(s);
   const it = $(".sgm-iter", box);
-  if (it) it.addEventListener("input", () => { stopPpr(); S.it = +it.value; update(false, true); });
+  if (it) it.addEventListener("input", () => { setPlaying(false); stopPpr(); S.it = +it.value; syncBeats(); update(false, true); });
   const ip = $(".sgm-iplay", box);
-  if (ip) ip.addEventListener("click", () => startPpr(true));
+  if (ip) ip.addEventListener("click", () => { setPlaying(false); startPpr(true); });
+  const pa = $(".sgm-playall", box);
+  if (pa) { pa.addEventListener("click", playAllSteps); pa.classList.toggle("playing", S.playing && P.stopAtEnd); }
   const rp = $(".sgm-replay", box);
-  if (rp) rp.addEventListener("click", () => startFgal(v.focus, true));
-  if (lv === "partition") ensureFgal(v.focus);
-  if (lv === "management") drawUtil(v);
+  if (rp) rp.addEventListener("click", () => { setPlaying(false); startFgal(v.focus, 2600 / S.speed); });
+  if (lv === "partition" && !S.playing) ensureFgal(v.focus);
+  if (eff() === "qpart" && fgal.f !== S.t) startFgal(S.t, 0);
+  if (eff() === "management") drawUtil(v);
   refreshIter();
 }
-function capNote() {
-  const c = R.caps;
-  return `<p class="note sgm-capnote"><b>Reduced capacity:</b> node target ${c.target_nodes} / trigger ${c.trigger_nodes}, token limits ${fmt(c.upper_tokens)} / ${fmt(c.lower_tokens)} (paper: 750 / 1,000 and 259,200 / 155,520), so that management acts on almost every frame of this 105-frame clip.</p>`;
+
+function insertText(t) {
+  const fr = R.frames[t], ins = fr.ins, ev = fr.ev;
+  let add = 0, rem = 0;
+  if (ev) for (let i = 0; i < R.N; i++) { if (R.birth[i] >= ev[0] && R.birth[i] < ev[1]) add++; if (R.death[i] >= ev[0] && R.death[i] < ev[1]) rem++; }
+  return `<p class="sgm-now">${ins.length
+    ? `Frame <b>${ins.join(", ")}</b> leaves the Short FIFO and enters the graph: <b>+${add}</b> nodes${rem ? `, <b>−${rem}</b> removed by management` : ""}.`
+    : t === 0 ? "Frame 0 is the conditioning frame. It enters the graph once the first prediction arrives." : "No frame enters the graph at this step."}</p>`;
+}
+function partitionInfo(f, replay) {
+  const P0 = IDX.frames[f];
+  let h = `<div class="sgm-fgal">${replay ? `<button type="button" class="btn small ghost sgm-replay">Replay merges</button>` : ""}
+      <div class="sgm-prog" aria-hidden="true"><i></i></div><span class="sgm-phase"></span></div>`;
+  const nodesF = R.byFrameNodes[f];
+  const nfg = nodesF.filter((i) => R.fg0[i]).length;
+  h += `<p class="note">Frame <b>${f}</b>: ${fmt(P0.m)} merges turn 5,184 cells into <b>${P0.n}</b> regions (FGAL threshold ${P0.thr}, minimum region ${P0.min} cells). ` +
+    (R.insT[f] >= 0 ? `They became <b>${nodesF.length}</b> nodes (${nfg} foreground) when the frame entered the graph at tracking frame ${R.insT[f]}.` : "This frame never entered the graph.") + "</p>";
+  return h;
+}
+function routeKV(t) {
+  const rt = det(t).rt;
+  if (!rt) return "";
+  const cs = { warmup: "warm-up", mixed: "mixed", all_unstable: "all unstable", all_stable: "all stable" }[rt.case] || rt.case;
+  const nu = (rt.uns || []).length, nr = rt.stab ? rt.stab.length : IDX.frames[t].n;
+  let h = kv([`routing <b>${cs}</b>`, `<b>${nu}</b> of ${nr} regions unstable`]);
+  if (rt.case === "warmup") h += `<p class="note">Warm-up: fewer than ${rt.hist} history frames, so no stability check yet; every region is routed.</p>`;
+  return h;
+}
+function retrievalInfo(t, compact) {
+  const d = retData(t);
+  const off = !d || !d.ppr;
+  let h = `<div class="sgm-rhead">` + stepSeg(RSTEPS, S.rstep, "r", (k) => off && k !== "route" && !(k === "payload" && d && d.ret.pay)) +
+    (compact || off ? "" : `<button type="button" class="btn small ghost sgm-playall" title="Play Route → Payload for this frame"><span class="pl">▶ Play all steps</span><span class="pa">❚❚ Pause</span></button>`) + `</div>`;
+  h += `<p class="note sgm-steptext">${RSTEPS.find((s) => s[0] === S.rstep)[2]}</p>`;
+  if (S.rstep === "route" || !compact) h += routeKV(t);
+  if (off) h += `<p class="note">${det(t).ret ? "Graph-LT retrieval is not active at this frame (the graph is still empty or too young)." : "No retrieval at this frame."}</p>`;
+  else h += retrievalDetail(d, t, compact);
+  return h;
+}
+function managementInfo(t, compact) {
+  const m = mgAt(t);
+  if (!m) return `<p class="note">No frame enters the graph at tracking frame ${t}, so there is no management step.</p>`;
+  const cat = mgCats(m);
+  const fired = new Set(mFired(t));
+  let h = stepSeg(MSTEPS, S.mstep, "m", compact ? (k) => k !== "after" && k !== "before" && !fired.has(k) : null);
+  h += `<p class="note sgm-steptext">${MSTEPS.find((s) => s[0] === S.mstep)[2]}</p>`;
+  h += mgDetail(m, cat);
+  return h;
+}
+function pipelineInfo(v) {
+  const t = S.t, cur = S.stage;
+  const has = { insert: true, manage: !!mFired(t), partition: true, retrieve: !!det(t).ret };
+  const order = STAGES.map((s) => s[0]);
+  let h = `<div class="sgm-phead"><div class="sgm-stages" role="group" aria-label="Stage">` + STAGES.map(([k, name], i) =>
+    `<button type="button" data-k="${k}" class="${k === cur ? "on" : order.indexOf(k) < order.indexOf(cur) ? "done" : ""}" aria-pressed="${k === cur}" ${has[k] && P.beats.some((b) => b.set && b.set.stage === k) ? "" : "disabled"}><span class="n">${i + 1}</span>${name}</button>`).join("") +
+    `</div><div class="seg sgm-detail" role="group" aria-label="Detail">` + [["brief", "Brief"], ["detailed", "Detailed"]].map(([k, n]) =>
+    `<button type="button" data-k="${k}" class="${k === S.detail ? "on" : ""}" aria-pressed="${k === S.detail}">${n}</button>`).join("") + `</div></div>`;
+  if (cur === "insert") {
+    h += insertText(t);
+    const ins = R.frames[t].ins;
+    if (ins.length) h += `<p class="note">${S.ins === "before" ? `Frame ${ins[ins.length - 1]} (green) is the oldest frame in the Short FIFO. Before frame ${t} is tracked it leaves the FIFO; its FGAL regions become graph nodes.`
+      : `New nodes (enlarged) get spatial edges to their neighbours and temporal links to the matching regions of earlier frames.`}</p>`;
+  } else if (cur === "manage") {
+    const f = mFired(t) || [];
+    h += f.length ? `<p class="sgm-now">BAM acts at this step: ${f.map((k) => MSTEPS.find((s) => s[0] === k)[1].toLowerCase()).join(", ")}.</p>`
+      : `<p class="sgm-now">The graph is within its budgets: nothing to remove at this step.</p>`;
+    h += managementInfo(t, true);
+  } else if (cur === "partition") {
+    h += `<p class="sgm-now">FGAL partitions frame <b>${t}</b> into <b>${IDX.frames[t].n}</b> regions.</p>`;
+    h += `<div class="sgm-fgal"><div class="sgm-prog" aria-hidden="true"><i></i></div><span class="sgm-phase"></span></div>`;
+    h += `<p class="note">The query regions route this frame's retrieval; the same partition is reused when frame ${t} is admitted to the graph${R.insT[t] >= 0 ? ` (at tracking frame ${R.insT[t]})` : ""}.</p>`;
+  } else {
+    h += retrievalInfo(t, true);
+  }
+  return h;
 }
 
-function retrievalDetail(d, t) {
+function retrievalDetail(d, t, compact) {
   const p = d.ret.ppr, st = stateAt(R, R.kEnd[t]);
   const s = S.rstep;
   let h = "";
   if (s === "seeds") {
-    const rows = p.seeds.map((n, j) => {
-      const ci = Array.from(d.cand.ids).indexOf(n);
-      return `<tr><td>${j + 1}</td><td>${n}</td><td>${R.nFrame[n]}</td><td>${ci >= 0 ? d.cand.sc[ci].toFixed(3) : "–"}</td><td>${ci >= 0 ? d.cand.br[ci] : "–"}</td></tr>`;
-    }).join("");
-    h += `<p class="sgm-kv"><span><b>${fmt(d.ret.cand.n)}</b> nodes scored</span><span>top <b>10</b> are seeds</span></p>`;
-    h += `<div class="sgm-tablewrap"><table class="sgm-table"><thead><tr><th>#</th><th>node</th><th>frame</th><th>Avg-MaxSim</th><th>best query region</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+    h += kv([`<b>${fmt(d.ret.cand.n)}</b> nodes scored`, `top <b>10</b> are seeds`]);
+    if (!compact) {
+      const rows = p.seeds.map((n, j) => {
+        const ci = d.candIdx.has(n) ? d.candIdx.get(n) : -1;
+        return `<tr><td>${j + 1}</td><td>${n}</td><td>${R.nFrame[n]}</td><td>${ci >= 0 ? d.cand.sc[ci].toFixed(3) : "–"}</td><td>${ci >= 0 ? d.cand.br[ci] : "–"}</td></tr>`;
+      }).join("");
+      h += `<div class="sgm-tablewrap"><table class="sgm-table"><thead><tr><th>#</th><th>node</th><th>frame</th><th>Avg-MaxSim</th><th>best query region</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+    }
   } else if (s === "ppr") {
-    h += `<div class="sgm-iterbar"><button type="button" class="icon sgm-iplay" aria-label="Play the iterations"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/></svg></button>
-      <label><span class="sgm-itlab"></span><input type="range" class="sgm-iter" min="0" max="${p.count - 1}" step="1" value="${S.it}" aria-label="PPR iteration"></label></div>`;
+    if (!compact) h += `<div class="sgm-iterbar"><button type="button" class="icon sgm-iplay" aria-label="Play the iterations"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/></svg></button>
+      <label><span class="sgm-itlab"></span><input type="range" class="sgm-iter" min="0" max="${p.count - 1}" step="1" value="${Math.min(S.it, p.count - 1)}" aria-label="PPR iteration"></label></div>`;
+    else h += `<p class="sgm-kv"><span class="sgm-itlab"></span></p>`;
     h += `<p class="sgm-kv sgm-itkv"></p>`;
   } else if (s === "extract") {
     const sel = Array.from(d.ppr.sel);
-    let tok = 0, ex = 0;
-    sel.forEach((i, j) => { if (d.owner && d.owner[j] === -1) ex++; else tok += st.ntok[i]; });
-    h += `<p class="sgm-kv"><span><b>${sel.length}</b> nodes extracted</span><span>budget <b>${p.nb}</b> nodes / <b>${fmt(p.tb)}</b> tokens</span><span><b>${ex}</b> excluded (native frames)</span></p>`;
+    let ex = 0;
+    sel.forEach((i, j) => { if (d.owner && d.owner[j] === -1) ex++; });
+    h += kv([`<b>${sel.length - ex}</b> nodes extracted`, `budget <b>${p.nb}</b> nodes / <b>${fmt(p.tb)}</b> tokens`, `<b>${ex}</b> excluded (native frames)`]);
   } else if (s === "consolidate") {
     const c = d.ret.cons;
-    h += `<p class="sgm-kv"><span>τ<sub>con</sub> = <b>${c.thr}</b></span><span><b>${c.n_emit}</b> representatives kept</span><span>from <b>${c.src.length}</b> source frames</span><span><b>${fmt(c.fg)}</b> fg + <b>${fmt(c.bg)}</b> bg tokens</span></p>`;
+    h += kv([`τ<sub>con</sub> = <b>${c.thr}</b>`, `<b>${c.n_emit}</b> representatives kept`, `from <b>${c.src.length}</b> source frames`, `<b>${fmt(c.fg)}</b> fg + <b>${fmt(c.bg)}</b> bg tokens`]);
   } else if (s === "payload") {
-    h += payloadBar(d.ret.pay, d.ret.ptrs);
-  } else if (s === "route") {
-    h += `<p class="note">Left: query frame ${t}. Unstable regions (orange) are routed to the graph; stable regions (green) are not. Hover a region for its stability.</p>`;
+    h += payloadBar(d.ret.pay, compact);
+  } else if (s === "route" && !compact) {
+    h += `<p class="note">Right: query frame ${t}. Unstable regions (orange) are routed to the graph; stable regions (green) read only the native memory. Hover a region for its stability.</p>`;
   }
   return h;
 }
-function payloadBar(pay, ptrs) {
+const PAYCOL = { cond: HEX.greenD, middle: HEX.green, short: HEX.greenL, graph_lt: HEX.orange, anchor: HEX.blue };
+function payloadBar(pay, compact) {
+  if (!pay) return "";
   const name = { cond: "Cond", middle: "Middle", short: "Short", graph_lt: "Graph-LT", anchor: "Anchor" };
-  const col = { cond: HEX.greenD, middle: HEX.green, short: 0x7fae6a, graph_lt: HEX.blue, anchor: 0x6f8fd0 };
   const rows = pay.rows.slice();
   const ptr = (pay.ptr || []).reduce((a, b) => a + b, 0);
   const total = rows.reduce((a, r) => a + r.ntok, 0) + ptr;
-  const seg = rows.map((r) => `<i style="flex:${r.ntok};background:${css(col[r.role])}" title="${name[r.role]}: ${fmt(r.ntok)} tokens"></i>`).join("") +
+  const seg = rows.map((r) => `<i style="flex:${r.ntok};background:${css(PAYCOL[r.role])}" title="${name[r.role]}: ${fmt(r.ntok)} tokens"></i>`).join("") +
     (ptr ? `<i style="flex:${Math.max(ptr, total * 0.004)};background:#4a4f57" title="object pointers: ${ptr}"></i>` : "");
+  const src = (r) => (r.role === "graph_lt" || r.role === "anchor" ? "" : " · native");
   const list = rows.map((r) => {
-    const fr = r.role === "graph_lt" ? `${r.nodes ? r.nodes.length : 0} regions from ${r.frames.length} frames (${r.frames.slice(0, 8).join(", ")}${r.frames.length > 8 ? ", …" : ""})`
-      : r.role === "anchor" ? `${r.rows} Anchor summaries` : `frame${r.frames.length > 1 ? "s" : ""} ${r.frames.join(", ")}`;
-    return `<li><i style="background:${css(col[r.role])}"></i><b>${name[r.role]}</b><span>${fr}</span><em>${fmt(r.ntok)}</em></li>`;
-  }).join("") + (ptr ? `<li><i style="background:#4a4f57"></i><b>Pointers</b><span>object pointers (cond / native / graph)</span><em>${ptr}</em></li>` : "");
-  return `<div class="sgm-paybar" role="img" aria-label="Memory payload, ${fmt(total)} keys">${seg}</div><ul class="sgm-paylist">${list}</ul>
-    <p class="note">${fmt(pay.keys)} memory keys in total, in the tracker's order [Cond][Middle][Short][Graph-LT][Anchor][pointers].</p>`;
+    const fr = r.role === "graph_lt" ? `via PPR: ${r.nodes ? r.nodes.length : 0} regions from ${r.frames.length} frames`
+      : r.role === "anchor" ? `${r.rows} Anchor summaries` : `frame${r.frames.length > 1 ? "s" : ""} ${r.frames.join(", ")}${src(r)}`;
+    return `<li><i style="background:${css(PAYCOL[r.role])}"></i><b>${name[r.role]}</b><span>${fr}</span><em>${fmt(r.ntok)}</em></li>`;
+  }).join("") + (ptr && !compact ? `<li><i style="background:#4a4f57"></i><b>Pointers</b><span>object pointers (cond / native / graph)</span><em>${ptr}</em></li>` : "");
+  return `<div class="sgm-paybar" role="img" aria-label="Memory payload, ${fmt(total)} keys">${seg}</div><ul class="sgm-paylist">${list}</ul>` +
+    (compact ? "" : `<p class="note">${fmt(pay.keys)} memory keys in total, in the tracker's order [Cond][Middle][Short][Graph-LT][Anchor][pointers]. Green rows are the native recency memory; only Graph-LT goes through PPR.</p>`);
 }
 
-function mgDetail(m, cat, has) {
+function mgDetail(m, cat) {
   let h = "";
   const c = m.cap || {};
   const s = S.mstep;
-  const kv = (a) => `<p class="sgm-kv">${a.map((x) => `<span>${x}</span>`).join("")}</p>`;
   if (s === "before" || s === "after") {
     h += kv([`nodes <b>${fmt(m.nb)}</b> → <b>${fmt(m.na)}</b>`, `node tokens <b>${fmt(stateAt(R, m.e - 1).tok)}</b> → <b>${fmt(stateAt(R, m.e).tok)}</b>`,
       c.trigger ? `trigger <b>${c.trigger}</b> / target <b>${c.target}</b> live nodes` : ""]);
@@ -837,13 +1209,14 @@ function mgDetail(m, cat, has) {
 }
 function drawUtil(v) {
   const cv = $(".sgm-util");
-  if (!cv) return;
+  if (!cv || !v.mg || !v.mg.cap) return;
   const m = v.mg, units = m.cap.units, rem = new Set(m.cap.removed);
   const w = cv.clientWidth || 300, hgt = 70, dpr = Math.min(2, devicePixelRatio || 1);
   cv.width = w * dpr; cv.height = hgt * dpr;
-  const g = cv.getContext("2d");
+  const g = ctx2d(cv);
   g.scale(dpr, dpr);
-  const mx = Math.max(...units.map((u) => u[0]), 1e-9);
+  let mx = 1e-9;
+  for (const u of units) mx = Math.max(mx, u[0]);
   const bw = w / units.length;
   units.forEach(([sc, ns], i) => {
     const del = ns.some((n) => rem.has(n));
@@ -859,13 +1232,15 @@ function refreshIter() {
   const d = retData(S.t);
   if (!d || !d.ppr) return;
   const p = d.ret.ppr, st = stateAt(R, R.kEnd[S.t]);
-  lab.innerHTML = `iteration <b>${S.it}</b> / ${p.count - 1}`;
+  const it = Math.min(S.it, p.count - 1);
+  lab.innerHTML = `iteration <b>${it}</b> / ${p.count - 1}`;
   const sl = $(".sgm-iter");
-  if (sl && +sl.value !== S.it) sl.value = S.it;
-  sl && sl.setAttribute("aria-valuetext", `iteration ${S.it} of ${p.count - 1}`);
-  const { m } = pprValues(S.t, S.it);
-  $(".sgm-itkv").innerHTML = `<span>α = <b>${p.alpha}</b></span><span><b>${fmt(st.live.length)}</b> nodes in the graph</span>` +
-    `<span><b>${fmt(m.size)}</b> ${S.it === p.count - 1 ? "with relevance &gt; 0" : "shown (top 64 of this iterate)"}</span>`;
+  if (sl && +sl.value !== it) sl.value = it;
+  if (sl) sl.setAttribute("aria-valuetext", `iteration ${it} of ${p.count - 1}`);
+  const { m } = pprValues(S.t, it);
+  const kvEl = $(".sgm-itkv");
+  if (kvEl) kvEl.innerHTML = `<span>α = <b>${p.alpha}</b></span><span><b>${fmt(st.live.length)}</b> nodes in the graph</span>` +
+    `<span><b>${fmt(m.size)}</b> ${it === p.count - 1 ? "with relevance &gt; 0" : "shown (top 64 of this iterate)"}</span>`;
 }
 
 // ------------------------------------------------------------------------------------------- PPR iteration player
@@ -877,9 +1252,10 @@ function startPpr(force) {
   if (reduce && !force) { S.it = d.ret.ppr.count - 1; return; }
   S.it = 0;
   const tick = () => {
+    syncBeats();
     update(false, true);
     if (S.it >= d.ret.ppr.count - 1) return;
-    pprTimer = setTimeout(() => { S.it++; tick(); }, 420);
+    pprTimer = setTimeout(() => { S.it++; tick(); }, 420 / S.speed);
   };
   tick();
 }
@@ -893,7 +1269,7 @@ function frameImg(f) {
   const im = new Image();
   im.decoding = "async";
   im.onload = () => { if (focusNow === f) draw2d(); };
-  im.src = IMG + `f${String(f).padStart(3, "0")}.jpg`;
+  im.src = vurl(IMG + `f${pad3(f)}.jpg`);
   imgCache.set(f, im);
   if (imgCache.size > 40) imgCache.delete(imgCache.keys().next().value);
   return im;
@@ -902,15 +1278,22 @@ function prefetch(f) { if (f >= 0 && f < IDX.num_frames) frameImg(f); }
 let focusNow = -1;
 const PAL = [0xe0a46c, 0x8fb3d9, 0xa8c98f, 0xd49fb8, 0xc9b27a, 0x93c4bd, 0xb6a3d9, 0xe7c08a, 0x9fb0a0, 0xd9a28f, 0x84a9c9, 0xc4c780];
 
+// 2D contexts are rasterised on the CPU: the region outlines are thousands of tiny segments, which a GPU-backed
+// canvas (sharing the GPU with the 3D view) handles far worse
+const ctx2d = (cv) => cv.getContext("2d", { willReadFrequently: true });
 function cvSetup() {
   const cv = $(".sgm-canvas"), box = $(".sgm-frame");
-  const w = box.clientWidth, h = Math.round((w * IDX.hw[0]) / IDX.hw[1]);
+  const ar = IDX.hw[0] / IDX.hw[1];                  // height / width
+  const maxH = innerWidth <= 640 ? 260 : 320;
+  let w = box.clientWidth, h = Math.round(w * ar);
+  if (h > maxH) { h = maxH; w = Math.round(h / ar); }
   const dpr = Math.min(2, devicePixelRatio || 1);
   if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
     cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+    cv.style.width = w + "px";
     cv.style.height = h + "px";
   }
-  const g = cv.getContext("2d");
+  const g = ctx2d(cv);
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   return { g, w, h };
 }
@@ -918,9 +1301,9 @@ function drawBase(g, w, h, f, fade) {
   const im = frameImg(f);
   if (im.complete && im.naturalWidth) g.drawImage(im, 0, 0, w, h);
   else {
-    if (!atlasImg) { atlasImg = new Image(); atlasImg.src = IMG + "atlas.jpg"; atlasImg.onload = () => draw2d(); }
-    const A = IDX.atlas;
-    if (atlasImg.complete && atlasImg.naturalWidth) g.drawImage(atlasImg, (f % A.cols) * A.tw, Math.floor(f / A.cols) * A.th, A.tw, A.th, 0, 0, w, h);
+    const A = IDX.atlas, st = A.stride || 1, ti = Math.round(f / st);
+    if (!atlasImg) { atlasImg = new Image(); atlasImg.src = vurl(IMG + "atlas.jpg"); atlasImg.onload = () => draw2d(); }
+    if (atlasImg.complete && atlasImg.naturalWidth && ti < A.tiles) g.drawImage(atlasImg, (ti % A.cols) * A.tw, Math.floor(ti / A.cols) * A.th, A.tw, A.th, 0, 0, w, h);
     else { g.fillStyle = "#e9e4dc"; g.fillRect(0, 0, w, h); }
   }
   if (fade) { g.fillStyle = `rgba(250,248,244,${fade})`; g.fillRect(0, 0, w, h); }
@@ -928,7 +1311,7 @@ function drawBase(g, w, h, f, fade) {
 const off72 = document.createElement("canvas");
 off72.width = off72.height = 72;
 function drawCells(g, w, h, colorOf) {   // colorOf(cell) -> [r,g,b,a] or null
-  const x = off72.getContext("2d"), id = x.createImageData(72, 72);
+  const x = ctx2d(off72), id = x.createImageData(72, 72);
   for (let c = 0; c < 5184; c++) {
     const col = colorOf(c);
     if (!col) continue;
@@ -955,21 +1338,25 @@ function regionNodes(f, k) {     // region id -> node id alive at cursor k (fram
   for (const i of R.byFrameNodes[f]) if (alive(R, i, k)) m.set(R.nRegion[i], i);
   return m;
 }
+const maskCv = document.createElement("canvas");
 function drawMask(g, w, h, t) {
-  const fr = R.frames[t];
-  if (!fr.mask) return;
-  const runs = tv(R.buf, fr.mask), [mw, mh] = R.J.mask_wh;
-  const x = drawMask.c || (drawMask.c = document.createElement("canvas"));
-  x.width = mw; x.height = mh;
-  const cx = x.getContext("2d"), id = cx.createImageData(mw, mh);
-  let p = 0;
-  for (let j = 0; j < runs.length; j++) {
-    if (j % 2 === 1) for (let q = p; q < p + runs[j]; q++) id.data.set([224, 123, 57, 235], q * 4);
-    p += runs[j];
+  const D = det(t);
+  if (!D || !D.mask) return;
+  const [mw, mh] = R.J.mask_wh;
+  if (maskCv._t !== t) {
+    const runs = tv(D.buf, D.mask);
+    maskCv.width = mw; maskCv.height = mh;
+    const cx = ctx2d(maskCv), id = cx.createImageData(mw, mh);
+    let p = 0;
+    for (let j = 0; j < runs.length; j++) {
+      if (j % 2 === 1) for (let q = p; q < p + runs[j]; q++) id.data.set([224, 123, 57, 235], q * 4);
+      p += runs[j];
+    }
+    cx.putImageData(id, 0, 0);
+    maskCv._t = t;
   }
-  cx.putImageData(id, 0, 0);
-  g.drawImage(x, 0, 0, w, h);
-  const [x0, y0, x1, y1] = fr.mbox, sx = w / IDX.hw[1], sy = h / IDX.hw[0];
+  g.drawImage(maskCv, 0, 0, w, h);
+  const [x0, y0, x1, y1] = D.mbox, sx = w / IDX.hw[1], sy = h / IDX.hw[0];
   const r = Math.max(10, Math.hypot((x1 - x0) * sx, (y1 - y0) * sy) / 2 + 6);
   g.beginPath(); g.arc(((x0 + x1) / 2) * sx, ((y0 + y1) / 2) * sy, r, 0, Math.PI * 2);
   g.strokeStyle = "#fff"; g.lineWidth = 3; g.stroke();
@@ -988,90 +1375,103 @@ function nodeDots(g, w, h, ids, colorOf, rad) {
 function header(f, extra) {
   const t = S.t, fps = IDX.fps;
   const role = f === t ? "tracked frame" : R.insEv[f] <= R.kEnd[t] ? "graph frame" : "frame";
-  $(".sgm-fhead .ttl").innerHTML = `Frame <b>${f}</b> <span>· ${fmtS(f, fps)} · ${role}</span>${extra ? ` <em>${extra}</em>` : ""}`;
+  const html = `Frame <b>${f}</b> <span>· ${fmtS(f, fps)} · ${role}</span>${extra ? ` <em>${extra}</em>` : ""}`;
+  const el = $(".sgm-fhead .ttl");
+  if (el._h !== html) { el.innerHTML = html; el._h = html; }
   $(".sgm-unpin").hidden = S.pin == null;
+}
+function syncFocusPlane(f) {
+  if (!viewOK || !view) return;
+  const im = imgCache.get(f);
+  view.setFocusImage(f, im && im.complete && im.naturalWidth ? im : null);
 }
 
 function draw2d() {
-  if (!R || !IDX) return;
-  const t = S.t, lv = S.level;
+  if (!R || !IDX || !det(S.t)) return;
+  const t = S.t, e = eff();
   const { g, w, h } = cvSetup();
+  const key0 = draw2d.key;
+  draw2d.key = "";
   const k = R.kEnd[t];
   let f;
-  if (lv === "partition") {
-    f = focusFrame();
+  if ((e === "partition" || e === "qpart") && S.pin == null) {
+    f = e === "qpart" ? t : focusFrame();
     focusNow = f;
-    header(f, "FGAL region partition");
-    if (fgal.f === f && fgal.parent) drawFgal(g, w, h);
-    else { drawBase(g, w, h, f, 0); }
+    header(f, e === "qpart" ? "FGAL partition of the query frame" : "FGAL region partition");
+    if (fgal.f === f && fgal.parent) drawFgal(g, w, h, e === "partition");
+    else drawBase(g, w, h, f, 0);
     prefetch(f + 1);
+    syncFocusPlane(f);
     return;
   }
-  if (lv === "retrieval" && S.pin == null) {
+  if (e === "retrieval" && S.pin == null) {
     f = t; focusNow = f;
+    const im = frameImg(f), lab0 = labCache.get(t);
+    const key = `r${t}:${S.rstep === "seeds"}:${!!lab0}:${im.complete && im.naturalWidth > 0}:${w}x${h}`;
+    if (key0 === key) { draw2d.key = key; syncFocusPlane(f); return; }   // unchanged (e.g. while the PPR iterations play)
+    draw2d.key = key;
     drawBase(g, w, h, f, 0.15);
-    const fr = R.frames[t], rt = fr.rt, lab = labels(t);
-    const unstable = new Set(rt ? rt.uns : []);
-    const d = retData(t);
-    let seedRegions = new Map();
-    if (d && d.cand && (S.rstep === "seeds")) {
-      d.ret.ppr.seeds.forEach((n, j) => {
-        const ci = Array.from(d.cand.ids).indexOf(n);
-        if (ci >= 0) { const r0 = d.cand.br[ci]; if (!seedRegions.has(r0)) seedRegions.set(r0, []); seedRegions.get(r0).push(j + 1); }
+    const D = det(t), rt = D.rt, lab = labels(t);
+    if (lab) {
+      const unstable = new Set(rt ? rt.uns : []);
+      const d = retData(t);
+      const seedRegions = new Map();
+      if (d && d.cand && S.rstep === "seeds") {
+        d.ret.ppr.seeds.forEach((n, j) => {
+          const ci = d.candIdx.get(n);
+          if (ci != null) { const r0 = d.cand.br[ci]; if (!seedRegions.has(r0)) seedRegions.set(r0, []); seedRegions.get(r0).push(j + 1); }
+        });
+      }
+      drawCells(g, w, h, (c) => {
+        const r0 = lab[c];
+        if (S.rstep === "seeds") return seedRegions.has(r0) ? rgbA(HEX.indigo, 0.4) : unstable.has(r0) ? rgbA(HEX.orange, 0.12) : rgbA(HEX.green, 0.1);
+        return unstable.has(r0) ? rgbA(HEX.orange, 0.38) : rgbA(HEX.green, 0.42);
       });
-    }
-    drawCells(g, w, h, (c) => {
-      const r0 = lab[c];
-      if (S.rstep === "seeds") return seedRegions.has(r0) ? rgbA(HEX.indigo, 0.4) : unstable.has(r0) ? rgbA(HEX.orange, 0.12) : rgbA(HEX.green, 0.1);
-      return unstable.has(r0) ? rgbA(HEX.orange, 0.38) : rgbA(HEX.green, 0.42);
-    });
-    drawBounds(g, w, h, (c) => lab[c], "rgba(255,255,255,.85)", 1);
-    if (S.rstep === "seeds") {
-      const info = regionInfo(t);
-      g.font = "600 11px 'Source Sans 3', sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
-      for (const [r0, js] of seedRegions) {
-        const x = info.cx[r0] * w, y = info.cy[r0] * h, txt = js.join(",");
-        const tw = g.measureText(txt).width + 10;
-        g.fillStyle = css(HEX.indigo); roundRect(g, x - tw / 2, y - 9, tw, 18, 9); g.fill();
-        g.fillStyle = "#fff"; g.fillText(txt, x, y + 0.5);
+      drawBounds(g, w, h, (c) => lab[c], "rgba(255,255,255,.85)", 1);
+      if (S.rstep === "seeds") {
+        const info = regionInfo(t);
+        g.font = "600 11px 'Source Sans 3', sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
+        for (const [r0, js] of seedRegions) {
+          const x = info.cx[r0] * w, y = info.cy[r0] * h, txt = js.join(",");
+          const tw = g.measureText(txt).width + 10;
+          g.fillStyle = css(HEX.indigo); roundRect(g, x - tw / 2, y - 9, tw, 18, 9); g.fill();
+          g.fillStyle = "#fff"; g.fillText(txt, x, y + 0.5);
+        }
       }
     }
     drawMask(g, w, h, t);
     header(f, rt ? "query frame · routing" : "query frame");
     prefetch(t + 1);
+    syncFocusPlane(f);
     return;
   }
   f = curFocus();
   focusNow = f;
   const v = lastVis;
   const kk = v ? v.k : k;
-  const rn = regionNodes(f, kk);
   const lab = labels(f);
-  const inGraph = R.insEv[f] <= kk;
   drawBase(g, w, h, f, 0.1);
-  if (lv === "growth" && !inGraph) {
+  syncFocusPlane(f);
+  if (!lab) { header(f, ""); return; }
+  const rn = regionNodes(f, kk);
+  const inGraph = R.insEv[f] <= kk;
+  if (!inGraph) {
     drawBounds(g, w, h, (c) => lab[c], "rgba(255,255,255,.55)", 1);
     if (f === t) drawMask(g, w, h, t);
-    header(f, f === t ? "being tracked · not yet in the graph" : "not in the graph");
+    header(f, f === t ? "being tracked · not yet in the graph" : e === "insert" ? "leaving the Short FIFO" : "not in the graph");
   } else {
-    const colOfNode = (i) => {
-      if (!v) return null;
-      const lc = v.nodeColor ? linToHex(v.nodeColor, i) : HEX.slate;
-      return lc;
-    };
+    const colOfNode = (i) => (v && v.nodeColor ? linToHex(v.nodeColor, i) : HEX.slate);
     drawCells(g, w, h, (c) => {
       const i = rn.get(lab[c]);
-      if (i == null) return inGraph ? [120, 112, 100, 70] : null;
-      const hx = colOfNode(i);
-      return hx == null ? null : rgbA(hx, 0.42);
+      if (i == null) return [120, 112, 100, 70];
+      return rgbA(colOfNode(i), 0.42);
     });
-    // hatch regions that are no longer in the graph
-    if (inGraph) hatchMissing(g, w, h, lab, rn);
+    hatchMissing(g, w, h, lab, rn);
     drawBounds(g, w, h, (c) => lab[c], "rgba(255,255,255,.8)", 1);
     nodeDots(g, w, h, [...rn.values()], (i) => (v && v.nodeScale[i] > 0 ? colOfNode(i) : null));
     if (f === t) drawMask(g, w, h, t);
     const lost = IDX.frames[f].n - rn.size;
-    header(f, inGraph ? `${rn.size} of ${IDX.frames[f].n} regions in memory${lost ? ` · ${lost} removed` : ""}` : "");
+    header(f, `${rn.size} of ${IDX.frames[f].n} regions in memory${lost ? ` · ${lost} removed` : ""}`);
   }
   prefetch(t + 1);
 }
@@ -1097,10 +1497,12 @@ const regCache = new Map();
 function regionInfo(f) {
   if (regCache.has(f)) return regCache.get(f);
   const lab = labels(f), n = IDX.frames[f].n;
+  if (!lab) return null;
   const cnt = new Float64Array(n), sx = new Float64Array(n), sy = new Float64Array(n);
   for (let c = 0; c < 5184; c++) { const r0 = lab[c]; cnt[r0]++; sx[r0] += (c % 72) + 0.5; sy[r0] += Math.floor(c / 72) + 0.5; }
   const o = { cnt, cx: sx.map((x, i) => x / cnt[i] / 72), cy: sy.map((y, i) => y / cnt[i] / 72) };
   regCache.set(f, o);
+  if (regCache.size > 40) regCache.delete(regCache.keys().next().value);
   return o;
 }
 let lastVis = null;
@@ -1110,7 +1512,7 @@ function curFocus() { return lastVis && lastVis.focus != null ? lastVis.focus : 
 const fgal = { f: -1, codes: null, parent: null, k: 0, running: false, raf: 0, cache: new Map() };
 async function fgalCodes(f) {
   if (fgal.cache.has(f)) return fgal.cache.get(f);
-  const buf = await getBuf(BASE + `fgal/f${String(f).padStart(3, "0")}.bin`);
+  const buf = await getBuf(BASE + `fgal/f${pad3(f)}.bin`);
   const a = new Uint16Array(buf);
   fgal.cache.set(f, a);
   if (fgal.cache.size > 12) fgal.cache.delete(fgal.cache.keys().next().value);
@@ -1118,29 +1520,31 @@ async function fgalCodes(f) {
 }
 function ensureFgal(f) {
   if (fgal.f === f && (fgal.parent || fgal.loading)) { paintFgalUI(); return; }
-  startFgal(f, false);
+  startFgal(f, reduce ? 0 : 2600 / S.speed);
 }
-async function startFgal(f, force) {
+let fgalTok = 0;
+async function startFgal(f, dur) {      // dur = 0: show the final partition at once
   stopFgal();
+  const tok = ++fgalTok;
   fgal.f = f; fgal.loading = true; fgal.parent = null;
+  labels(f);
   const codes = await fgalCodes(f);
-  if (fgal.f !== f) return;
+  if (tok !== fgalTok) return;
   fgal.loading = false;
   fgal.codes = codes;
   fgal.parent = new Int32Array(5184).map((_, i) => i);
   fgal.k = 0;
-  if (reduce && !force) { applyMerges(codes.length); fgal.running = false; draw2d(); paintFgalUI(); schedule(); return; }
+  if (!dur) { applyMerges(codes.length); fgal.running = false; draw2d(); paintFgalUI(); return; }
   fgal.running = true;
-  const dur = S.playing ? 1400 : 2600;
   const t0 = performance.now();
   const stepF = (now) => {
-    if (fgal.f !== f || !fgal.running) return;
+    if (tok !== fgalTok || !fgal.running) return;
     const target = Math.min(codes.length, Math.ceil(codes.length * easeIO(Math.min(1, (now - t0) / dur))));
     applyMerges(target);
     draw2d();
     paintFgalUI();
     if (fgal.k < codes.length) fgal.raf = requestAnimationFrame(stepF);
-    else { fgal.running = false; paintFgalUI(); draw2d(); if (S.playing) schedule(); }
+    else { fgal.running = false; paintFgalUI(); draw2d(); }
   };
   fgal.raf = requestAnimationFrame(stepF);
 }
@@ -1155,32 +1559,23 @@ function applyMerges(n) {
     if (a !== b) { if (a < b) p[b] = a; else p[a] = b; }
   }
 }
-function drawFgal(g, w, h) {
+function drawFgal(g, w, h, dots) {
   const f = fgal.f, p = fgal.parent;
   const done = !fgal.running && fgal.k >= fgal.codes.length;
   drawBase(g, w, h, f, 0);
   const rootOf = new Int32Array(5184);
   for (let c = 0; c < 5184; c++) rootOf[c] = find(p, c);
-  const k = R.kEnd[S.t];
-  const lab = labels(f);
-  drawCells(g, w, h, (c) => {
-    const r0 = rootOf[c];
-    const hx = PAL[(r0 * 2654435761 >>> 0) % PAL.length];
-    return rgbA(hx, done ? 0.38 : 0.55);
-  });
+  drawCells(g, w, h, (c) => rgbA(PAL[(rootOf[c] * 2654435761 >>> 0) % PAL.length], done ? 0.38 : 0.55));
   drawBounds(g, w, h, (c) => rootOf[c], done ? "rgba(255,255,255,.95)" : "rgba(255,255,255,.6)", done ? 1.3 : 0.8);
-  if (done) {
-    const ids = R.byFrameNodes[f];
-    nodeDots(g, w, h, ids, (i) => (R.fg0[i] ? HEX.orange : HEX.slate), (i) => 2.6 + Math.sqrt(R.size[i]) * 0.12);
-  }
+  if (done && dots) nodeDots(g, w, h, R.byFrameNodes[f], (i) => (R.fg0[i] ? HEX.orange : HEX.slate), (i) => 2.6 + Math.sqrt(R.size[i]) * 0.12);
 }
 function paintFgalUI() {
   const bar = $(".sgm-prog i"), ph = $(".sgm-phase");
   if (!bar || !fgal.codes || fgal.f !== curFocus()) return;
   const M = fgal.codes.length, k = fgal.k;
   bar.style.width = (100 * k) / Math.max(1, M) + "%";
-  const P = IDX.frames[fgal.f].ph;
-  let phase = k < P[0] ? "ordinary merging" : k < P[0] + P[1] ? "minimum-size cleanup" : k < M ? "final pass" : "done";
+  const P0 = IDX.frames[fgal.f].ph;
+  const phase = k < P0[0] ? "ordinary merging" : k < P0[0] + P0[1] ? "minimum-size cleanup" : k < M ? "final pass" : "done";
   let regions = 0;
   for (let c = 0; c < 5184; c++) if (fgal.parent[c] === c) regions++;
   ph.textContent = k >= M ? `${regions} regions, one node each` : `${fmt(k)} / ${fmt(M)} merges · ${phase} · ${fmt(regions)} regions`;
@@ -1205,26 +1600,27 @@ function nodeTip(i) {
   const st = v ? v.st : stateAt(R, R.kEnd[t]);
   const fg = st.fg[i];
   let h = `<b>Node ${i}</b> · frame ${R.nFrame[i]} (${fmtS(R.nFrame[i], IDX.fps)})<br>region ${R.nRegion[i]} · <span class="k" style="background:${css(fg ? HEX.orange : HEX.slate)}"></span>${fg ? "foreground" : "background"}<br>${fmt(R.size[i])} cells · ${fmt(st.ntok[i])} tokens${st.ntok[i] !== R.ntok0[i] ? ` (was ${fmt(R.ntok0[i])})` : ""}`;
-  if (S.level === "retrieval") {
+  const e = eff();
+  if (e === "retrieval") {
     const d = retData(t);
-    if (d && d.cand) {
-      const ci = Array.from(d.cand.ids).indexOf(i);
-      if (ci >= 0) h += `<br>Avg-MaxSim <b>${d.cand.sc[ci].toFixed(3)}</b> (rank ${ci + 1}${d.seedSet.has(i) ? ", seed" : ""})`;
+    if (d && d.cand && d.candIdx.has(i)) {
+      const ci = d.candIdx.get(i);
+      h += `<br>Avg-MaxSim <b>${d.cand.sc[ci].toFixed(3)}</b> (rank ${ci + 1}${d.seedSet && d.seedSet.has(i) ? ", seed" : ""})`;
     }
     if (d && d.ppr) {
-      const sj = Array.from(d.ppr.sel).indexOf(i);
-      if (sj >= 0) h += `<br>PPR relevance <b>${sig((d.ppr.selsc[sj] / 65535) * d.ret.ppr.fmax)}</b> · extracted #${sj + 1}`;
+      const sj = d.selIdx.has(i) ? d.selIdx.get(i) : -1;
+      if (sj >= 0) h += `<br>PPR relevance <b>${sig((d.ppr.selsc[sj] / 65535) * d.ret.ppr.fmax)}</b> · rank #${sj + 1}`;
       else if (S.rstep === "ppr") {
         const { m } = pprValues(t, S.it);
         if (m.has(i)) h += `<br>PPR relevance <b>${sig(m.get(i), 2)}</b> (iteration ${S.it})`;
       }
       if (d.owner && sj >= 0) {
         const o = d.owner[sj];
-        h += o === i ? "<br>trajectory representative" : o === -1 ? "<br>excluded: frame in native memory" : o >= 0 ? `<br>covered by node ${o}` : "";
+        h += o === i ? "<br>trajectory representative → Graph-LT" : o === -1 ? "<br>frame in native memory: read without PPR" : o >= 0 ? `<br>covered by node ${o}` : "";
       }
     }
   }
-  if (S.level === "management") {
+  if (e === "management") {
     const m = mgAt(t);
     if (m) {
       const u = utilMap(m);
@@ -1236,6 +1632,7 @@ function nodeTip(i) {
       if (cat.downsample.includes(i)) h += "<br>BG tokens downsampled";
     }
   }
+  if (e === "insert" && lastVis && lastVis.fresh && lastVis.fresh.has(i)) h += "<br><b>new</b>: inserted at this step";
   return h;
 }
 function hover3d(h, x, y) {
@@ -1243,9 +1640,14 @@ function hover3d(h, x, y) {
   if (h.kind === "node") showTip(nodeTip(h.i), x, y);
   else if (h.kind === "plane") showTip(`<b>Frame ${h.i}</b> · ${fmtS(h.i, IDX.fps)}<br>click to show it on the right`, x, y);
   else if (h.kind === "anchor") {
-    const v = lastVis, a = v && v.anchorIds ? v.anchorIds[h.i] : null;
-    const m = mgAt(S.t), ns = m && m.anchor && a != null ? m.anchor[a] : [];
-    showTip(`<b>Anchor ${a}</b><br>absorbs ${ns.length} evicted node${ns.length === 1 ? "" : "s"} at this step`, x, y);
+    const v = lastVis;
+    if (v && v.anchorIds) {
+      const a = v.anchorIds[h.i], m = mgAt(S.t), ns = m && m.anchor && a != null ? m.anchor[a] : [];
+      showTip(`<b>Anchor ${a}</b><br>absorbs ${ns.length} evicted node${ns.length === 1 ? "" : "s"} at this step`, x, y);
+    } else if (v && v.anchorToks) {
+      const tk = v.anchorToks[h.i];
+      showTip(`<b>Anchor summary ${h.i + 1}</b>${tk != null ? `<br>${fmt(tk)} tokens in the payload` : ""}<br>(placed on a grid: Anchor positions are not recorded)`, x, y);
+    }
   }
 }
 function pick3d(h) {
@@ -1253,7 +1655,7 @@ function pick3d(h) {
   const f = h.kind === "node" ? R.nFrame[h.i] : h.kind === "plane" ? h.i : null;
   if (f == null) return;
   S.pin = f;
-  if (S.level === "partition") stopFgal();
+  if (eff() === "partition") stopFgal();
   update();
 }
 function hover2d(e) {
@@ -1262,14 +1664,18 @@ function hover2d(e) {
   if (x < 0 || y < 0 || x >= 1 || y >= 1) { hideTip(); return; }
   const f = focusNow;
   if (f < 0) return;
+  const lab = labels(f);
+  if (!lab) return;
   const c = Math.floor(y * 72) * 72 + Math.floor(x * 72);
-  const reg = labels(f)[c];
-  let h = `<b>Frame ${f}</b> · region ${reg} · ${fmt(regionInfo(f).cnt[reg])} cells`;
-  if (S.level === "retrieval" && S.pin == null) {
-    const rt = R.frames[S.t].rt;
+  const reg = lab[c];
+  const info = regionInfo(f);
+  let h = `<b>Frame ${f}</b> · region ${reg} · ${fmt(info ? info.cnt[reg] : 0)} cells`;
+  const ef = eff();
+  if (ef === "retrieval" && S.pin == null) {
+    const rt = det(S.t) && det(S.t).rt;
     if (rt && rt.stab) h += `<br>stability <b>${rt.stab[reg] == null ? "–" : rt.stab[reg].toFixed(2)}</b> (τ<sub>route</sub> = ${rt.thr})`;
     if (rt) h += `<br>${(rt.uns || []).includes(reg) ? "unstable → routed to the graph" : "stable → native memory only"}`;
-  } else if (S.level !== "partition") {
+  } else if (ef !== "partition" && ef !== "qpart") {
     const v = lastVis;
     const rn = regionNodes(f, v ? v.k : R.kEnd[S.t]);
     const i = rn.get(reg);
