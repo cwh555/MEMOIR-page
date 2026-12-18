@@ -12,8 +12,10 @@ root of `main`.
 index.html                 the page
 static/css/style.css       styles (palette from the paper's figures)
 static/js/clips.js         list of video clips for the "Video results" player  <- edit this
-static/js/main.js          hero loop, method carousel, reachability schematic, video player, charts, lightbox, BibTeX copy
-static/js/clip_scores.js   per-frame J of each clip (tools/make_clip_scores.py): live score and J strip in the player
+static/js/main.js          hero loop, method carousel (with the region-node, reachability and memory panels), video
+                           player, charts and tables, lightbox, BibTeX copy
+static/js/clip_scores.js   per-frame J of each clip from the masks it shows (tools/make_clip_scores.py): live score,
+                           J strip and out-of-view spans in the player
 static/js/memory_curve.js  memory over the longest LVOSv2 video, paper Fig. 3 (tools/make_memory_curve.py)
 static/js/granularity.js   one frame cut into frame / grid / region nodes, "Why region nodes?" (tools/make_granularity.py)
 static/js/sgm/, static/css/sgm.css   "Inside the memory": 3D replay of MEMOIR's graph memory (ES modules, lazy-loaded)
@@ -36,8 +38,8 @@ works for everything except "Inside the memory", whose ES modules and data files
 
 | File | Content | Status |
 |---|---|---|
-| `static/images/teaser.jpg` | Fig. 1, MEMOIR vs. SAM 3 at reappearance (opens from the hero caption) | cropped from PDF |
-| `static/videos/hero.mp4`, `static/images/hero-poster.jpg` | hero loop, cut from `sav-030268.mp4` | see `tools/VIDEOS.md` |
+| `static/images/teaser.jpg` | Fig. 1, MEMOIR vs. SAM 3 at reappearance, the figure at the top | cropped from PDF |
+| `static/videos/hero.mp4`, `static/images/hero-poster.jpg` | small loop of the same return beside the TL;DR, cut from `sav-030268.mp4` | see `tools/VIDEOS.md` |
 | `static/images/og.jpg` | 1200×630 link preview (title over the hero frame) | generated |
 | `static/images/granularity.jpg` | frame 72 of SA-V `sav_030268` with the tracked mask | `tools/make_granularity.py` |
 | `static/images/overview.jpg` | Fig. 2, method overview | cropped from PDF |

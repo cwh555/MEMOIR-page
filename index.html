@@ -20,7 +20,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Source+Sans+3:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Source+Serif+4:opsz,wght@8..60,600;8..60,700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="static/css/style.css?v=202612182357">
+<link rel="stylesheet" href="static/css/style.css?v=202612190038">
 <link rel="stylesheet" href="static/css/sgm.css?v=202612182357">
 </head>
 <body>
@@ -46,6 +46,9 @@
       <a class="btn ghost" href="#videos">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M10 9.2v5.6l4.6-2.8z" fill="currentColor"/></svg>
         Video results</a>
+      <a class="btn feature" href="#sgm-viz">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.6"><path d="M6 7l6-3 6 4M6 7l1 9 5 4 6-4V8M12 4v7l6-3M12 11l-5 5M12 11v9"/></g><g fill="currentColor"><circle cx="6" cy="7" r="2"/><circle cx="12" cy="4" r="2"/><circle cx="18" cy="8" r="2"/><circle cx="12" cy="11" r="2"/><circle cx="7" cy="16" r="2"/><circle cx="12" cy="20" r="2"/><circle cx="18" cy="16" r="2"/></g></svg>
+        Graph memory in 3D</a>
     </nav>
   </div>
 </header>
@@ -55,28 +58,30 @@
 <section class="container">
   <!-- Hero: a 5.5 s loop of the paper's Fig. 1 video at the target's return (cut from static/videos/sav-030268.mp4,
        middle band, commands in tools/VIDEOS.md). The paper figure opens from the caption. -->
-  <figure class="figure hero-clip">
-    <div class="hero-vid" id="hero-vid">
-      <video width="1092" height="480" muted loop playsinline preload="auto" poster="static/images/hero-poster.jpg"
-        aria-label="SAM 3 and SAM 3 + MEMOIR side by side as the dancer returns after 8 seconds out of view">
-        <source src="static/videos/hero.mp4" type="video/mp4">
-      </video>
-      <span class="pane-tag sam3">SAM 3</span>
-      <span class="pane-tag memoir">SAM 3 + MEMOIR</span>
-      <span class="hero-state" aria-hidden="true"></span>
-    </div>
-    <figcaption><b>The target returns after 8&nbsp;s out of view.</b> SAM&nbsp;3 (left), which has no long-term memory,
-      retains only stale frames from the exit that show merely a shoe, and misses the returning dancer
-      (IoU&nbsp;=&nbsp;0.00). MEMOIR (right) retrieves region-level evidence stored 13&nbsp;s earlier from its graph memory
-      and recovers the target (IoU&nbsp;=&nbsp;0.91).
-      <button type="button" class="linkish" data-zoom-src="static/images/teaser.jpg"
-        data-zoom-cap="Fig. 1: MEMOIR versus SAM 3 at target reappearance">See the paper figure</button></figcaption>
+  <figure class="figure">
+    <img width="1893" height="531" src="static/images/teaser.jpg" alt="MEMOIR versus SAM 3 at target reappearance" loading="eager" data-zoom>
+    <figcaption><b>MEMOIR versus SAM 3 at target reappearance.</b> After an 8&nbsp;s absence, SAM&nbsp;3, which has no
+      long-term memory, retains only stale frames from the exit at 8.2–8.7&nbsp;s that show merely a shoe, and the
+      prediction fails (IoU&nbsp;=&nbsp;0.00). MEMOIR instead retrieves region-level evidence stored at 2.7–3.5&nbsp;s
+      from its graph memory and recovers the target upon its return (IoU&nbsp;=&nbsp;0.91).</figcaption>
   </figure>
-  <div class="tldr">
-    <span class="tag">TL;DR</span>
-    MEMOIR stores a frozen SAM&nbsp;3's own memory tokens as <b>region nodes in a spatio-temporal graph</b>, exposes
-    them to the memory attention only where recent memory fails, and keeps the graph within fixed node and token
-    budgets. <b>No training, and the base model is unchanged.</b>
+  <div class="hero-aux">
+    <div class="hero-vid" id="hero-vid">
+        <video width="1092" height="480" muted loop playsinline preload="auto" poster="static/images/hero-poster.jpg"
+          aria-label="The same moment as video: SAM 3 and SAM 3 + MEMOIR side by side as the dancer returns">
+          <source src="static/videos/hero.mp4" type="video/mp4">
+        </video>
+        <span class="pane-tag sam3">SAM 3</span>
+        <span class="pane-tag memoir">+ MEMOIR</span>
+        <span class="hero-state" aria-hidden="true"></span>
+    </div>
+    <div class="tldr"><p>
+      <span class="tag">TL;DR</span>
+      MEMOIR stores a frozen SAM&nbsp;3's own memory tokens as <b>region nodes in a spatio-temporal graph</b>, exposes
+      them to the memory attention only where recent memory fails, and keeps the graph within fixed node and token
+      budgets. <b>No training, and the base model is unchanged.</b>
+    </p></div>
+    <p class="hero-cap">The same return as video. <a href="#videos">More videos ↓</a></p>
   </div>
 </section>
 
@@ -103,8 +108,9 @@
   <h2 class="center">How it works</h2>
   <p class="center lead">MEMOIR replaces only the memory payload that the frozen tracker's memory attention reads.
     The image encoder, memory attention, mask decoder and memory encoder stay exactly as released.</p>
-  <!-- Figure carousel: the step cards and the dots both switch the slide (static/js/main.js, "METHOD CAROUSEL").
-       Steps 1 (SGM) and 3 (BAM) share the memory slide. Wide screens: figure left, steps right, fixed height. -->
+  <!-- Figure carousel (static/js/main.js, "METHOD CAROUSEL"): one slide per entry of the step list. Wide screens:
+       slides left, steps right, both as tall as the tallest slide, so switching never moves the page. The two
+       indented entries are evidence for the step above them. -->
   <div class="mcar" id="mcar">
     <div class="mcar-main">
     <div class="mcar-view">
@@ -118,42 +124,120 @@
         </figure>
       </div>
       <div class="mcar-slide" data-slide="1" hidden>
-        <div class="method-row">
-          <figure class="figure framed">
+        <div class="mcar-panel">
+          <figure class="figure">
             <img width="1418" height="415" src="static/images/sgm.jpg" alt="Structured graph memory: feature grid, regions, and the region graph over time" loading="lazy" data-zoom>
             <figcaption><b>Structured graph memory.</b> Regions become nodes, linked by spatial and similarity edges within an
               observation and temporal edges across observations. Older observations keep fewer regions under the memory
               budget.</figcaption>
           </figure>
-          <div class="bound-card">
-            <h3>Bounded by design</h3>
-            <p class="note">Longest LVOSv2 video (&gt;2,000 frames), GPU memory beyond weights and frames.</p>
-            <div class="bound-stats">
-              <div class="stat"><span class="stat-v">≈1.5<small>GB</small></span><span class="stat-l">MEMOIR, with budgets</span></div>
-              <div class="stat muted"><span class="stat-v">62<small>GB</small></span><span class="stat-l">same graph, no budget</span></div>
-            </div>
-            <p class="note">Retrieval cost depends on the node budget, not on video length: the graph stays accessible
-              however long the video runs. <a href="#memory-curve">See it over 2,140&nbsp;frames&nbsp;↓</a></p>
+          <div class="facts">
+            <div><b>≈15</b><span>regions per frame, grown from the frame's own features by agglomeration (FGAL)</span></div>
+            <div><b>0</b><span>new features or trained parameters: a node keeps the tracker's native tokens and positions</span></div>
+            <div><b>0.84%</b><span>of temporal edges join target and background on LVOSv2, vs. 10.1% for random links</span></div>
           </div>
         </div>
       </div>
       <div class="mcar-slide" data-slide="2" hidden>
-        <figure class="figure framed">
-          <img width="1893" height="676" src="static/images/retrieval.jpg" alt="Route, Retrieve and Readout at target reappearance on LVOSv2" loading="lazy" data-zoom>
-          <figcaption><b>Inside one retrieval.</b> LVOSv2, target absent 72.8–114.2&nbsp;s, query at 124.7&nbsp;s.
-            <i>Route</i> selects unstable query regions, <i>Retrieve</i> spreads PPR relevance from seeds to target and
-            background regions 60–108&nbsp;s old, and <i>Readout</i> feeds them to the native memory attention. MEMOIR
-            recovers the target (<i>J</i>&nbsp;=&nbsp;0.88); SAM&nbsp;3's recency window holds no view of it
-            (<i>J</i>&nbsp;=&nbsp;0.00).</figcaption>
-        </figure>
+        <div class="mcar-panel gran" id="why-regions">
+          <div class="gran-fig">
+            <canvas id="gran-canvas" width="540" height="960" role="img"
+              aria-label="One frame of the dancing-class video cut into nodes; the node holding the tracked dancer is highlighted"></canvas>
+          </div>
+          <div class="gran-side">
+            <h3>Why region nodes?</h3>
+            <p class="note">One frame of the Fig.&nbsp;1 video (3.0&nbsp;s), from the stretch MEMOIR retrieves from when the
+              dancer returns 13&nbsp;s later. Cut it into memory nodes three ways; the highlighted node is the one that holds
+              most of her.</p>
+            <div class="seg" id="seg-gran" role="tablist" aria-label="Node granularity">
+              <button data-k="frame">Whole frame</button>
+              <button data-k="grid">6×6 grid</button>
+              <button data-k="region" class="on">Regions</button>
+            </div>
+            <p class="gran-cap">Memory tokens in that node <span class="gran-key"><i class="d"></i>dancer <i class="b"></i>background</span></p>
+            <div class="gran-bars" id="gran-bars"></div>
+            <p class="note" id="gran-note"></p>
+            <p class="note">Measured over the benchmark, reappearance <i>J</i>&amp;<i>Ḟ</i><sub>r</sub> on LVOSv2 rises from 76.7
+              with frame nodes to 77.9 with grid nodes and 79.1 with regions (Table&nbsp;5, <a href="#abl-card">all splits</a>).</p>
+          </div>
+        </div>
+      </div>
+      <div class="mcar-slide" data-slide="3" hidden>
+        <div class="mcar-panel">
+          <figure class="figure">
+            <img width="1893" height="676" src="static/images/retrieval.jpg" alt="Route, Retrieve and Readout at target reappearance on LVOSv2" loading="lazy" data-zoom>
+            <figcaption><b>Inside one retrieval.</b> LVOSv2, target absent 72.8–114.2&nbsp;s, query at 124.7&nbsp;s.
+              <i>Route</i> selects unstable query regions, <i>Retrieve</i> spreads PPR relevance from seeds to target and
+              background regions 60–108&nbsp;s old, and <i>Readout</i> feeds them to the native memory attention. MEMOIR
+              recovers the target (<i>J</i>&nbsp;=&nbsp;0.88); SAM&nbsp;3's recency window holds no view of it
+              (<i>J</i>&nbsp;=&nbsp;0.00).</figcaption>
+          </figure>
+          <div class="facts">
+            <div><b>97%</b><span>of target regions are routed to the graph, and every one within 1&nbsp;s of a return</span></div>
+            <div><b>2.7 → 6.0 → 9.4%</b><span>target share of the tokens entering the graph, kept after eviction, and retrieved; no target labels used</span></div>
+            <div><b>3.5×</b><span>the target share of a full frame reaches the memory attention</span></div>
+          </div>
+          <p class="facts-src">LVOSv2 val, all 239 objects (paper, Appendix&nbsp;H.5–H.6).</p>
+        </div>
+      </div>
+      <div class="mcar-slide" data-slide="4" hidden>
+        <!-- Schematic of Proposition 1 (static/js/main.js, "WHAT STAYS REACHABLE") -->
+        <div class="mcar-panel reach" id="reach">
+          <div class="reach-head">
+            <h3>What stays reachable</h3>
+            <div class="reach-ctl">
+              <button class="icon play" id="reach-play" type="button" aria-label="Play">
+                <svg class="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/></svg>
+                <svg class="i-pause" viewBox="0 0 24 24"><path d="M7 5h3.6v14H7zM13.4 5H17v14h-3.6z" fill="currentColor"/></svg>
+              </button>
+              <input type="range" id="reach-t" min="1" max="47" value="1" aria-label="Current frame">
+            </div>
+          </div>
+          <p class="note">A schematic of 48 frames: the target leaves at frame 18 and returns at frame 34.</p>
+          <div class="reach-fig" id="reach-fig"></div>
+          <p class="reach-msg" id="reach-msg" aria-live="polite"></p>
+          <div class="chart-legend reach-legend">
+            <span><i style="background:var(--c-sam3)"></i>native memory read now</span>
+            <span><i style="background:var(--c-ours)"></i>target region in the graph</span>
+            <span><i style="background:#b9b2a6"></i>background region in the graph</span>
+            <span><i class="ring"></i>retrieved for the returning target</span>
+          </div>
+          <div class="prop">
+            <p><b>Proposition&nbsp;1</b> (recency bound vs. retention). <b>(a)</b> SAM&nbsp;3 reads
+              <i>S<sub>t</sub></i>&nbsp;=&nbsp;{0}&nbsp;∪&nbsp;Top<sub><i>K</i></sub>(<i>O<sub>t</sub></i>), <i>K</i>&nbsp;=&nbsp;6, where
+              <i>O<sub>t</sub></i> holds frame <i>t</i>−1 and the earlier frames whose prediction passed its selection: a frame
+              followed by <i>K</i> retained frames is never read again. <b>(b)</b> MEMOIR keeps at most
+              <i>N</i><sub>max</sub> nodes, and a validated region stays accessible until utility-guided eviction or
+              redundancy compaction removes it.</p>
+          </div>
+        </div>
+      </div>
+      <div class="mcar-slide" data-slide="5" hidden>
+        <div class="mcar-panel" id="memory-curve">
+          <div class="mem-head">
+            <h3>Bounded, however long the video runs</h3>
+            <p class="note">The longest LVOSv2 val video (2,140 frames), log scale: GPU memory beyond weights and frames,
+              and the tokens stored in the graph, with and without its budgets.</p>
+          </div>
+          <div class="chart-legend"><span><i class="line" style="background:var(--c-ours)"></i>MEMOIR</span><span><i class="line dash" style="color:var(--c-sam3)"></i>SAM 3</span><span><i class="line" style="background:var(--c-var)"></i>MEMOIR without budgets</span></div>
+          <div class="chart" id="chart-mem"></div>
+          <div class="facts">
+            <div><b>≈1.4 GB</b><span>MEMOIR from the node cap (frame 67) on, vs. 62&nbsp;GB for the same graph without budgets</span></div>
+            <div><b>2.3%</b><span>of evicted nodes lie on the target; evicting the oldest instead would remove 27.8%</span></div>
+          </div>
+          <button class="table-toggle" data-for="chart-mem">Show as table</button>
+          <div class="chart-table" id="table-chart-mem" hidden></div>
+        </div>
       </div>
     </div>
 
     <div class="mcar-dots" role="tablist" aria-label="Method figures">
       <button type="button" role="tab" data-go="0" aria-label="0. Overview"></button>
       <button type="button" role="tab" data-go="1" aria-label="1. Store regions (SGM)"></button>
-      <button type="button" role="tab" data-go="2" aria-label="2. Route, Retrieve, Read (QCGR)"></button>
-      <button type="button" role="tab" data-go="3" aria-label="3. Keep it bounded (BAM)"></button>
+      <button type="button" role="tab" data-go="2" aria-label="Why region nodes?"></button>
+      <button type="button" role="tab" data-go="3" aria-label="2. Route, Retrieve, Read (QCGR)"></button>
+      <button type="button" role="tab" data-go="4" aria-label="What stays reachable"></button>
+      <button type="button" role="tab" data-go="5" aria-label="3. Keep it bounded (BAM)"></button>
     </div>
     </div>
 
@@ -168,44 +252,28 @@
         <span class="step-body"><p>Each predicted frame's memory tokens are split into spatially coherent regions. A region is a graph node that
           keeps its <b>native tokens</b>, linked by spatial, similarity and temporal edges into trajectories.</p></span>
       </button>
-      <button type="button" class="step" role="tab" data-go="2">
+      <button type="button" class="step sub" role="tab" data-go="2">
+        <span class="step-head"><span class="step-num"></span><h3>Why region nodes? <span class="abbr">Table 5</span></h3></span>
+        <span class="step-body"><p>A node is the unit that retrieval brings back. A whole frame or a grid cell brings the background along with
+          the target; a region keeps them apart.</p><p>Switch the cut, or point at the frame to read any node.</p></span>
+      </button>
+      <button type="button" class="step" role="tab" data-go="3">
         <span class="step-head"><span class="step-num">2</span><h3>Route, Retrieve, Read <span class="abbr">QCGR</span></h3></span>
         <span class="step-body"><p>Stable regions read only the native memory; unstable ones, such as a target returning after absence, go to
           the graph. Seeds matched in the frozen memory-attention space spread relevance by <b>Personalized
           PageRank</b>, and consolidation keeps one representative per redundant trajectory segment.</p></span>
       </button>
-      <button type="button" class="step" role="tab" data-go="3">
+      <button type="button" class="step sub" role="tab" data-go="4">
+        <span class="step-head"><span class="step-num"></span><h3>What stays reachable <span class="abbr">Prop. 1</span></h3></span>
+        <span class="step-body"><p>SAM&nbsp;3 reads the first frame and the <i>K</i>&nbsp;=&nbsp;6 most recent frames where it found the target,
+          so after a long absence only views from the exit are left. MEMOIR keeps that memory and adds region nodes from
+          every earlier frame.</p><p>Play it, or drag to any frame.</p></span>
+      </button>
+      <button type="button" class="step" role="tab" data-go="5">
         <span class="step-head"><span class="step-num">3</span><h3>Keep it bounded <span class="abbr">BAM</span></h3></span>
         <span class="step-body"><p>Temporal validation, redundancy compaction and utility-guided eviction keep the graph within node and token
           budgets, retiring evidence by <b>usefulness rather than age</b>.</p></span>
       </button>
-    </div>
-  </div>
-
-  <!-- Schematic of Proposition 1 (static/js/main.js, "WHAT STAYS REACHABLE") -->
-  <div class="reach" id="reach">
-    <div class="reach-head">
-      <div>
-        <h3>What stays reachable</h3>
-        <p class="note">A schematic of Proposition&nbsp;1. SAM&nbsp;3 reads the first frame and the
-          <i>K</i>&nbsp;=&nbsp;6 most recent frames it retained, and it retains only frames where the target was
-          found. MEMOIR keeps that native memory and adds region nodes from every earlier frame, within a fixed budget.</p>
-      </div>
-      <div class="reach-ctl">
-        <button class="icon play" id="reach-play" type="button" aria-label="Play">
-          <svg class="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/></svg>
-          <svg class="i-pause" viewBox="0 0 24 24"><path d="M7 5h3.6v14H7zM13.4 5H17v14h-3.6z" fill="currentColor"/></svg>
-        </button>
-        <input type="range" id="reach-t" min="1" max="47" value="1" aria-label="Current frame">
-      </div>
-    </div>
-    <div class="reach-fig" id="reach-fig"></div>
-    <p class="reach-msg" id="reach-msg" aria-live="polite"></p>
-    <div class="chart-legend reach-legend">
-      <span><i style="background:var(--c-sam3)"></i>native memory read now</span>
-      <span><i style="background:var(--c-ours)"></i>target region in the graph</span>
-      <span><i style="background:#b9b2a6"></i>background region in the graph</span>
-      <span><i class="ring"></i>retrieved for the returning target</span>
     </div>
   </div>
 </section>
@@ -461,50 +529,12 @@
     </div>
   </div>
 
-  <div class="chart-card wide" id="memory-curve">
-    <div class="chart-head">
-      <div>
-        <h3>Bounded, however long the video runs</h3>
-        <p class="note">The longest LVOSv2 val video (2,140 frames), log scale. The same graph memory with and without its budgets.</p>
-      </div>
-    </div>
-    <div class="chart-legend"><span><i class="line" style="background:var(--c-ours)"></i>MEMOIR</span><span><i class="line dash" style="color:var(--c-sam3)"></i>SAM 3</span><span><i class="line" style="background:var(--c-var)"></i>MEMOIR without budgets</span></div>
-    <div class="chart" id="chart-mem"></div>
-    <p class="note">Once the graph reaches its node cap (frame 67), MEMOIR holds steady near 1.4&nbsp;GB above weights and
-      frames, against 0.72&nbsp;GB for SAM&nbsp;3, and stores about 120k graph tokens. Without the budgets the same graph
-      never levels off: 10.8M tokens and 62&nbsp;GB by the last frame.</p>
-    <button class="table-toggle" data-for="chart-mem">Show as table</button>
-    <div class="chart-table" id="table-chart-mem" hidden></div>
-  </div>
-
-  <div class="chart-card wide gran" id="why-regions">
-    <div class="gran-fig">
-      <canvas id="gran-canvas" width="540" height="960" role="img"
-        aria-label="One frame of the dancing-class video cut into nodes; the node holding the tracked dancer is highlighted"></canvas>
-    </div>
-    <div class="gran-side">
-      <h3>Why region nodes?</h3>
-      <p class="note">One frame of the video above (3.0&nbsp;s), from the stretch whose regions MEMOIR retrieves when the
-        dancer returns 13&nbsp;s later. The blue outline is the tracked dancer. Cut the frame into memory nodes three ways
-        and look at the node that holds her.</p>
-      <div class="seg" id="seg-gran" role="tablist" aria-label="Node granularity">
-        <button data-k="frame">Whole frame</button>
-        <button data-k="grid">6×6 grid</button>
-        <button data-k="region" class="on">FGAL regions</button>
-      </div>
-      <div class="gran-bars" id="gran-bars"></div>
-      <p class="note" id="gran-note"></p>
-      <p class="note">Purer nodes carry less background into retrieval. Reappearance <i>J</i>&amp;<i>Ḟ</i><sub>r</sub> on
-        LVOSv2 rises from 76.7 with frame units to 77.9 with grid units and 79.1 with regions
-        (<a href="#abl-card">all splits below</a>).</p>
-    </div>
-  </div>
-
   <div class="chart-card wide" id="abl-card">
     <div class="chart-head">
       <div>
         <h3>What each component contributes</h3>
-        <p class="note">One component replaced or removed at a time, under the same memory budget.</p>
+        <p class="note">One component replaced or removed at a time, under the same memory budget. The last row gives
+          SAM&nbsp;3 MEMOIR's read and storage budget as five extra full frames instead of a graph (Table&nbsp;R2).</p>
       </div>
       <div class="chart-ctl">
         <div class="seg" id="seg-abl-bench" role="tablist" aria-label="Benchmark">
@@ -524,6 +554,36 @@
     <div class="chart" id="chart-abl"></div>
     <button class="table-toggle" data-for="chart-abl">Show as table</button>
     <div class="chart-table" id="table-chart-abl" hidden></div>
+  </div>
+
+  <div class="chart-card wide" id="rivals">
+    <div class="chart-head">
+      <div>
+        <h3>Other long-term memory designs on SAM&nbsp;3</h3>
+        <p class="note">Five memory designs for SAM-style tracking, each in its SAM&nbsp;3 implementation, all starting from
+          the same first-frame mask (Table&nbsp;R1).</p>
+      </div>
+      <div class="chart-ctl">
+        <div class="seg" id="seg-riv-bench" role="tablist" aria-label="Benchmark">
+          <button data-k="savval">SA-V val</button>
+          <button data-k="savtest">SA-V test</button>
+          <button data-k="lvos">LVOSv2</button>
+          <button data-k="mose2" class="on">MOSEv2</button>
+        </div>
+        <div class="seg" id="seg-riv-metric" role="tablist" aria-label="Metric">
+          <button data-k="all" class="on">All</button>
+          <button data-k="d">Disappear</button>
+          <button data-k="r">Reappear</button>
+        </div>
+      </div>
+    </div>
+    <div class="chart-legend"><span><i class="line" style="background:var(--c-ours)"></i>MEMOIR</span><span><i class="line dash" style="color:var(--c-sam3)"></i>SAM 3</span><span><i style="background:var(--c-var)"></i>other design</span></div>
+    <div class="chart" id="chart-riv"></div>
+    <p class="note">MEMOIR is the only design that improves on SAM&nbsp;3 on all four benchmarks. Some designs reach a
+      higher reappearance score, but every one of them falls below SAM&nbsp;3 on disappearance, by up to 26.4 points: they
+      report the target more often rather than recognize it better. Switch the metric to compare.</p>
+    <button class="table-toggle" data-for="chart-riv">Show as table</button>
+    <div class="chart-table" id="table-chart-riv" hidden></div>
   </div>
 </section>
 
@@ -566,10 +626,10 @@
     } else go();
   })();
 </script>
-<script src="static/js/clips.js?v=202612182357"></script>
-<script src="static/js/clip_scores.js?v=202612182357"></script>
-<script src="static/js/memory_curve.js?v=202612182357"></script>
-<script src="static/js/granularity.js?v=202612182357"></script>
-<script src="static/js/main.js?v=202612182357"></script>
+<script src="static/js/clips.js?v=202612190027"></script>
+<script src="static/js/clip_scores.js?v=202612190027"></script>
+<script src="static/js/memory_curve.js?v=202612190027"></script>
+<script src="static/js/granularity.js?v=202612190027"></script>
+<script src="static/js/main.js?v=202612190035"></script>
 </body>
 </html>

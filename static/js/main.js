@@ -84,24 +84,24 @@
     let t = 1, timer = 0;
     function draw() {
       const W = box.clientWidth || 800, narrow = W < 560, L = narrow ? 58 : 76, cw = (W - L - 4) / F;
-      const rows = { tgt: 10, sam3: 30, ours: 62, graph: 86 }, H = 122;
+      const rows = { tgt: 12, sam3: 38, ours: 80, graph: 118 }, H = 172, RH = 24;
       const x = (s) => L + s * cw;
       box.innerHTML = "";
       const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, height: H, role: "img",
         "aria-label": `Frame ${t}: memory that SAM 3 and MEMOIR can read` }, box);
-      [["target", rows.tgt + 4], ["SAM 3", rows.sam3 + 8], ["MEMOIR", rows.ours + 8], ["+ graph", rows.graph + 10]]
+      [["target", rows.tgt + 5], ["SAM 3", rows.sam3 + 12], ["MEMOIR", rows.ours + 12], ["+ graph", rows.graph + 14]]
         .forEach(([n, y]) => text(svg, 0, y, n, "reach-l"));
       const r3 = reads("sam3", t), ro = reads("ours", t);
       const back = t >= AWAY1 && t < AWAY1 + RET;
       for (let s = 0; s < F; s++) {
         const fut = s >= t, w = Math.max(1.5, cw - (cw > 6 ? 1.5 : 0.6));
-        svgEl("rect", { x: x(s), y: rows.tgt, width: w, height: 8, rx: 1.5, fill: present(s) ? (fut ? "#e4ded5" : "#5c5650") : "none",
+        svgEl("rect", { x: x(s), y: rows.tgt, width: w, height: 10, rx: 1.5, fill: present(s) ? (fut ? "#e4ded5" : "#5c5650") : "none",
           stroke: present(s) ? "none" : "#cfc8bd", "stroke-dasharray": "2 2" }, svg);
         if (fut) continue;
-        svgEl("rect", { x: x(s), y: rows.sam3, width: w, height: 16, rx: 2, fill: r3.has(s) ? C.sam3 : "#f1ece4" }, svg);
-        svgEl("rect", { x: x(s), y: rows.ours, width: w, height: 16, rx: 2, fill: ro.has(s) ? C.sam3 : "#f1ece4" }, svg);
+        svgEl("rect", { x: x(s), y: rows.sam3, width: w, height: RH, rx: 2, fill: r3.has(s) ? C.sam3 : "#f1ece4" }, svg);
+        svgEl("rect", { x: x(s), y: rows.ours, width: w, height: RH, rx: 2, fill: ro.has(s) ? C.sam3 : "#f1ece4" }, svg);
         if (s >= 1 && s < t - K) {                         // left the recent window: region nodes in the graph
-          const n = kept(t - s), rr = Math.min(3.2, cw / 2 - 0.3);
+          const n = kept(t - s), rr = Math.min(4.4, cw / 2 - 0.3);
           for (let k = 0; k < n; k++) {
             const tg = k === 0 && present(s) && s < t;
             const cx = x(s) + w / 2, cy = rows.graph + 4 + k * (rr * 2 + 3);
@@ -127,13 +127,17 @@
     slider.addEventListener("input", () => { stop(); t = +slider.value; draw(); });
     draw();
     if ("ResizeObserver" in window) { let w0 = 0; new ResizeObserver(() => { if (Math.abs(box.clientWidth - w0) > 2) { w0 = box.clientWidth; draw(); } }).observe(box); }
-    if (!matchMedia("(prefers-reduced-motion: reduce)").matches && "IntersectionObserver" in window) {
-      let started = false;                                    // start once, the first time it is on screen
-      new IntersectionObserver(([e]) => {
-        if (e.isIntersecting && !started) { started = true; play(); }
-        else if (!e.isIntersecting && btn.classList.contains("playing")) stop();
-      }, { threshold: 0.4 }).observe(box);
-    }
+    // It lives on a carousel slide: it plays only while that slide is shown and on screen, and starts by itself
+    // the first time both hold.
+    const slide = box.closest(".mcar-slide");
+    let shown = !slide, onScreen = false, started = false;
+    const sync = () => {
+      if (!(shown && onScreen)) { if (btn.classList.contains("playing")) stop(); return; }
+      if (!started && !matchMedia("(prefers-reduced-motion: reduce)").matches) { started = true; play(); }
+    };
+    if (slide) $("#mcar").addEventListener("mcar:show", (e) => { shown = e.detail === +slide.dataset.slide; sync(); });
+    if ("IntersectionObserver" in window) new IntersectionObserver(([e]) => { onScreen = e.isIntersecting; sync(); }, { threshold: 0.4 }).observe(box);
+    else { onScreen = true; sync(); }
   })();
 
   /* ------------------------------------------------------------- hero loop */
@@ -167,7 +171,7 @@
     const NODES = {
       frame: { name: "Whole frame", id: () => 0 },
       grid: { name: "6×6 grid", id: (i) => Math.floor(Math.floor(i / N) / 12) * 6 + Math.floor((i % N) / 12) },
-      region: { name: "FGAL regions", id: (i) => lab[i] },
+      region: { name: "Regions", id: (i) => lab[i] },
     };
     const stats = {};
     for (const k in NODES) {
@@ -208,15 +212,18 @@
       ctx.lineWidth = 2; ctx.strokeStyle = "rgba(255,255,255,.85)"; seg(false);
       ctx.lineWidth = 4; ctx.strokeStyle = ORANGE; seg(true);
       if (mode === "frame") { ctx.lineWidth = 6; ctx.strokeRect(3, 3, W - 6, H - 6); }
+      // one bar per cut: the tokens of the node that holds the dancer, split into dancer and background
       const pct = (v) => (v < 0.1 ? (100 * v).toFixed(1) : Math.round(100 * v)) + "%";
+      const num = (v) => Math.round(v).toLocaleString("en-US");
       $("#gran-bars").innerHTML = Object.keys(NODES).map((k) => {
-        const s2 = stats[k];
+        const s2 = stats[k], n = s2.cells[s2.hold], d = s2.tsum[s2.hold];
         return `<button type="button" class="gran-row${k === mode ? " on" : ""}" data-k="${k}">` +
-          `<span class="gl">${NODES[k].name}<small>${s2.count} node${s2.count > 1 ? "s" : ""}</small></span>` +
-          `<span class="gb"><i style="width:${Math.max(0.6, 100 * s2.purity)}%"></i></span><b>${pct(s2.purity)}</b></button>`;
+          `<span class="gl">${NODES[k].name}<small>${s2.count} node${s2.count > 1 ? "s" : ""} per frame</small></span>` +
+          `<span class="gb" title="${num(d)} of ${num(n)} tokens"><i class="d" style="width:${Math.max(0.6, 100 * s2.purity)}%"></i></span>` +
+          `<b>${pct(s2.purity)} dancer<small>${num(d)} of ${num(n)}</small></b></button>`;
       }).join("");
-      $("#gran-note").innerHTML = `${NODES[mode].name}: the node holding the dancer is <b>${pct(st.purity)}</b> dancer ` +
-        `and ${pct(1 - st.purity)} background, and it holds ${pct(st.share)} of her.`;
+      $("#gran-note").innerHTML = `With ${NODES[mode].name.toLowerCase()} as nodes, retrieving the dancer brings back ` +
+        `<b>${num(st.cells[st.hold])}</b> memory tokens, of which ${pct(st.purity)} are her and ${pct(1 - st.purity)} background.`;
     }
     function set(k) { mode = k; $$("#seg-gran button").forEach((b) => b.classList.toggle("on", b.dataset.k === k)); draw(); }
     $("#seg-gran").addEventListener("click", (e) => { const b = e.target.closest("button[data-k]"); if (b) set(b.dataset.k); });
@@ -225,7 +232,7 @@
       const r = cv.getBoundingClientRect(), c = Math.floor((e.clientX - r.left) / r.width * N), rr = Math.floor((e.clientY - r.top) / r.height * N);
       if (c < 0 || rr < 0 || c >= N || rr >= N) return hideTip();
       const st = stats[mode], n = NODES[mode].id(rr * N + c);
-      showTip(`${NODES[mode].name}: node of ${st.cells[n]} memory tokens<br>dancer <b>${(100 * st.tsum[n] / st.cells[n]).toFixed(1)}%</b> of it`, e);
+      showTip(`This node: ${st.cells[n].toLocaleString("en-US")} memory tokens<br><b>${(100 * st.tsum[n] / st.cells[n]).toFixed(1)}%</b> dancer`, e);
     });
     cv.addEventListener("pointerleave", hideTip);
     img.onload = draw;
@@ -262,14 +269,14 @@
   (() => {
     const car = $("#mcar");
     if (!car) return;
-    const SLIDE_OF = [0, 1, 2, 1];          // step -> slide: SGM (1) and BAM (3) share the memory figure
     const slides = $$(".mcar-slide", car), dots = $$(".mcar-dots [data-go]", car), steps = $$(".steps [data-go]", car);
+    const N = slides.length;                 // step i shows slide i
     const wide = matchMedia("(min-width: 981px)");   // figure beside the steps
     let cur = 0;
     function go(i, focusIn) {
-      cur = (i + 4) % 4;
+      cur = (i + N) % N;
       slides.forEach((s) => {
-        const on = +s.dataset.slide === SLIDE_OF[cur];
+        const on = +s.dataset.slide === cur;
         s.hidden = false;
         s.classList.toggle("on", on);
         s.setAttribute("aria-hidden", String(!on));
@@ -282,7 +289,19 @@
         b.tabIndex = on ? 0 : -1;
         if (on && focusIn === list) b.focus();
       }));
+      car.dispatchEvent(new CustomEvent("mcar:show", { detail: cur }));
     }
+    // a link to something on a slide (e.g. #memory-curve) opens that slide
+    function openFor(id) {
+      const el = id && document.getElementById(id), s = el && el.closest(".mcar-slide");
+      if (!s) return false;
+      go(+s.dataset.slide);
+      return true;
+    }
+    document.addEventListener("click", (e) => {
+      const a = e.target.closest('a[href^="#"]');
+      if (a && openFor(a.getAttribute("href").slice(1))) { e.preventDefault(); $("#method").scrollIntoView({ behavior: "smooth" }); history.replaceState(null, "", a.getAttribute("href")); }
+    });
     car.addEventListener("click", (e) => {
       const b = e.target.closest("[data-go]");
       if (!b) return;
@@ -295,12 +314,10 @@
       if (e.key === "ArrowRight" || e.key === "ArrowLeft") { go(cur + (e.key === "ArrowRight" ? 1 : -1), list); e.preventDefault(); }
     })));
     const view = $(".mcar-view", car);
-    // Wide screens (figure beside the steps): as tall as the tallest slide, so switching never moves the page.
-    // Narrow screens: the active slide's height (animated by CSS).
+    // Wide screens: the shared grid cell is as tall as the tallest slide by itself (CSS), so switching never moves
+    // the page. Narrow screens: the active slide's height, animated by CSS.
     function fit() {
-      const h = wide.matches ? Math.max(...slides.map((x) => x.offsetHeight))
-        : (slides.find((x) => +x.dataset.slide === SLIDE_OF[cur]) || slides[0]).offsetHeight;
-      view.style.height = h + "px";
+      view.style.height = wide.matches ? "" : (slides[cur] || slides[0]).offsetHeight + "px";
     }
     wide.addEventListener ? wide.addEventListener("change", fit) : wide.addListener(fit);
     if ("ResizeObserver" in window) { const ro = new ResizeObserver(fit); slides.forEach((s) => ro.observe(s)); }
@@ -313,11 +330,13 @@
       const dx = e.changedTouches[0].clientX - x0; x0 = null;
       if (Math.abs(dx) > 50) go(cur + (dx < 0 ? 1 : -1));
     });
-    go(0);
+    if (!openFor(location.hash.slice(1))) go(0);
   })();
 
   /* =========================================================== VIDEO PLAYER */
   const clips = window.MEMOIR_CLIPS || [];
+  // out-of-view spans: computed from the ground truth (clip_scores.js) rather than typed in clips.js
+  clips.forEach((c) => { const d = (window.MEMOIR_SCORES || {})[c.id]; if (d && d.a) c.absent = d.a; });
   const player = $("#player"), stage = $(".stage", player), video = $("video", stage);
   const sides = ["sam3", "memoir"];
   const GAP = 12;   // px between the two panels inside each video (tools/render_comparison.py GAP)
@@ -409,14 +428,21 @@
     while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (d.t[mid] <= t + 1e-3) lo = mid; else hi = mid - 1; }
     return lo;
   }
+  function nearestScore(d, t) {                // annotated frame closest to t (the shown frame is at most 1/12 s away)
+    const i = scoreIndex(d, t);
+    if (i < 0) return d && d.t.length && d.t[0] - t < 0.1 ? 0 : -1;
+    return i + 1 < d.t.length && d.t[i + 1] - t < t - d.t[i] ? i + 1 : i;
+  }
   function liveScores(t) {
     const d = cur && SCORES[cur.id];
-    const lo = scoreIndex(d, t);
+    const lo = nearestScore(d, t);
     sides.forEach((s) => {
       if (lo < 0) { setHTML(scoreEl[s], ""); return; }
-      const j = (s === "sam3" ? d.s : d.m)[lo];
+      const j = (s === "sam3" ? d.s : d.m)[lo], z = ((s === "sam3" ? d.zs : d.zm) || [])[lo] || 0;
+      // a false mask is often a few stray pixels: give its size, so a readout of "false" matches what is visible
       setHTML(scoreEl[s], d.e[lo]
-        ? (j >= 0.5 ? `no target <span class="ok">✓ empty</span>` : `no target <span class="bad">✗ false mask</span>`)
+        ? (j >= 0.5 ? `no target <span class="ok">✓ no mask</span>`
+            : `no target <span class="bad">✗ ${z < 0.3 ? "stray pixels" : "false mask"}</span>${z ? ` <small>${z}% of frame</small>` : ""}`)
         : `<i>J</i> <span class="${j >= 0.7 ? "ok" : j >= 0.4 ? "mid" : "bad"}">${j.toFixed(2)}</span>`);
     });
   }
@@ -538,6 +564,7 @@
   }
   video.addEventListener("seeked", () => {
     if (video._pending != null) { const t = video._pending; video._pending = null; video.currentTime = t; }
+    else if (!playing && !dragging) updateUI(video.currentTime);   // also after a seek from outside seek()
   });
 
   // Panel geometry: the video holds [SAM 3 | GAP | MEMOIR]; the stage shows both or crops to one.
@@ -628,7 +655,10 @@
     if (cur && cur.inside) dispatchEvent(new CustomEvent("memoir:sgm-jump", { detail: cur.inside }));
   });
   $("#btn-jump").addEventListener("click", () => {
-    const a = cur && (cur.absent || [])[0];
+    // the return compared on the card: the span that ends at or just before the first mark, else the longest
+    const sp = (cur && cur.absent) || [], m = cur && (cur.marks || [])[0];
+    const before = m ? sp.filter(([, e]) => e <= m.t + 0.05) : [];
+    const a = before.length ? before[before.length - 1] : sp.slice().sort((x, y) => (y[1] - y[0]) - (x[1] - x[0]))[0];
     if (!a) return;
     seek(Math.max(0, a[1] - 1.5));
     play();
@@ -767,17 +797,30 @@
     { g: "Retrieval", n: "w/o routing", v: { savval: [82.7, 84.6, 62.5], savtest: [83.4, 84.3, 63.7], lvos: [88.6, 66.6, 77.5], mose2: [61.9, 63.7, 45.9] } },
     { g: "Retrieval", n: "w/o consolidation", v: { savval: [81.9, 83.0, 62.9], savtest: [82.8, 81.9, 63.0], lvos: [87.5, 64.7, 78.0], mose2: [60.6, 61.5, 45.1] } },
     { g: "Retrieval", n: "w/o graph (similarity only)", v: { savval: [80.5, 80.5, 61.1], savtest: [81.6, 79.1, 62.1], lvos: [86.0, 60.1, 77.0], mose2: [59.7, 61.3, 43.5] } },
+    { g: "Retrieval", n: "similarity in place of PPR", v: { savval: [82.6, 84.3, 62.7], savtest: [82.6, 82.3, 62.4], lvos: [87.7, 65.9, 78.0], mose2: [61.1, 63.2, 45.3] } },
     { g: "Management", n: "w/o temporal validation", v: { savval: [82.3, 84.1, 62.9], savtest: [83.1, 83.0, 63.8], lvos: [88.5, 66.4, 77.8], mose2: [61.9, 64.5, 45.8] } },
     { g: "Management", n: "w/o redundancy compaction", v: { savval: [82.6, 84.3, 63.1], savtest: [83.4, 84.2, 63.9], lvos: [88.8, 67.5, 78.5], mose2: [61.9, 64.3, 45.9] } },
-    { g: "Management", n: "FIFO deletion (by age)", v: { savval: [82.8, 84.4, 62.6], savtest: [82.5, 82.6, 62.0], lvos: [88.6, 66.6, 78.2], mose2: [61.8, 64.6, 45.5] } }
+    { g: "Management", n: "FIFO deletion (by age)", v: { savval: [82.8, 84.4, 62.6], savtest: [82.5, 82.6, 62.0], lvos: [88.6, 66.6, 78.2], mose2: [61.8, 64.6, 45.5] } },
+    { g: "Same budget, no graph", n: "SAM 3 + 5 older full frames", v: { savval: [81.5, 82.7, 61.1], savtest: [82.9, 83.0, 62.5], lvos: [88.6, 67.3, 77.2], mose2: [60.0, 63.3, 44.1] } }
+  ];
+  // Paper Table R1: other long-term memory designs, each in its SAM 3 implementation, under the same protocol
+  const RIVALS = [
+    { g: "Memory designs on SAM 3", n: "SAM3Long", v: { savval: [81.4, 81.0, 61.7], savtest: [83.5, 82.7, 64.5], lvos: [87.9, 64.6, 76.0], mose2: [59.3, 61.5, 44.5] } },
+    { g: "Memory designs on SAM 3", n: "DAM4SAM-3", v: { savval: [79.0, 77.1, 61.9], savtest: [81.2, 81.7, 64.1], lvos: [88.2, 64.1, 76.8], mose2: [57.2, 57.3, 44.5] } },
+    { g: "Memory designs on SAM 3", n: "SAMURAI-3", v: { savval: [77.4, 63.1, 63.5], savtest: [79.8, 69.5, 63.7], lvos: [87.5, 52.2, 77.8], mose2: [56.9, 45.3, 48.1] } },
+    { g: "Memory designs on SAM 3", n: "SAMITE-3", v: { savval: [80.0, 69.0, 64.9], savtest: [80.8, 70.6, 65.5], lvos: [87.9, 55.2, 77.9], mose2: [54.1, 41.2, 45.7] } },
+    { g: "Memory designs on SAM 3", n: "HiM2SAM-3", v: { savval: [78.9, 70.2, 62.9], savtest: [79.7, 71.4, 62.3], lvos: [84.8, 50.8, 75.8], mose2: [50.0, 38.0, 43.0] } }
   ];
 
-  function drawAbl() {
-    const box = $("#chart-abl");
-    const b = segValue($("#seg-abl-bench")), m = segValue($("#seg-abl-metric")), mi = MI[m];
+  // rows against the full model and SAM 3, one benchmark and metric at a time: the ablations and Table R1
+  const drawAbl = () => drawDots("abl", ABL, "variant", "Ablation variants compared with the full model and SAM 3");
+  const drawRiv = () => drawDots("riv", RIVALS, "method", "Other memory designs on SAM 3 compared with MEMOIR and SAM 3");
+  function drawDots(id, ABL, what, label) {
+    const box = $("#chart-" + id);
+    const b = segValue($(`#seg-${id}-bench`)), m = segValue($(`#seg-${id}-metric`)), mi = MI[m];
     const full = FULL[b][mi], base = BASE[b][mi];
     const W = box.clientWidth || 900, narrow = W < 560;
-    const L = narrow ? 12 : 210, R = 58, T = narrow ? 46 : 30, rowH = narrow ? 44 : 30, grpH = 26;
+    const L = narrow ? 12 : 222, R = 58, T = narrow ? 46 : 30, rowH = narrow ? 44 : 30, grpH = 26;
     const vals = ABL.map((r) => r.v[b][mi]).concat([full, base]);
     const st = niceStep(Math.max(...vals) - Math.min(...vals) + 1, 6);
     const lo = Math.floor((Math.min(...vals) - 0.4) / st) * st, hi = Math.ceil((Math.max(...vals) + 0.4) / st) * st;
@@ -785,12 +828,12 @@
     const groups = [...new Set(ABL.map((r) => r.g))];
     const H = T + groups.length * grpH + ABL.length * rowH + 6;
     box.innerHTML = "";
-    const s = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, height: H, role: "img", "aria-label": "Ablation variants compared with the full model and SAM 3" }, box);
+    const s = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, height: H, role: "img", "aria-label": label }, box);
     for (let v = lo; v <= hi + 1e-9; v += st) {
       svgEl("line", { x1: X(v), x2: X(v), y1: T - 4, y2: H - 2, class: "grid" }, s);
       text(s, X(v), T - 12, (Math.round(v * 10) / 10).toString(), "axis-t", "middle");
     }
-    text(s, W - R + 50, T - 12, "Δ full", "axis-t", "end");
+    text(s, W - R + 50, T - 12, id === "riv" ? "Δ ours" : "Δ full", "axis-t", "end");
     // reference lines
     svgEl("line", { x1: X(base), x2: X(base), y1: T - 4, y2: H - 2, stroke: C.sam3, "stroke-width": 2, "stroke-dasharray": "5 4" }, s);
     svgEl("line", { x1: X(full), x2: X(full), y1: T - 4, y2: H - 2, stroke: C.ours, "stroke-width": 2.5 }, s);
@@ -807,7 +850,7 @@
         const right = v >= full;
         text(s, X(v) + (right ? 10 : -10), cy, fmt1(v), "val dim", right ? "start" : "end");
         text(s, W - R + 50, cy, signed(v - full), "val", "end");
-        const html = `<b>${r.n}</b><br>${BENCH[b]} · ${MNAME[m]}<br>${key(C.variant)}variant ${fmt1(v)}<br>${key(C.ours)}full MEMOIR ${fmt1(full)} (Δ ${signed(v - full)})<br>${key(C.sam3)}SAM 3 ${fmt1(base)} (Δ ${signed(v - base)})`;
+        const html = `<b>${r.n}</b><br>${BENCH[b]} · ${MNAME[m]}<br>${key(C.variant)}${what} ${fmt1(v)}<br>${key(C.ours)}full MEMOIR ${fmt1(full)} (Δ ${signed(v - full)})<br>${key(C.sam3)}SAM 3 ${fmt1(base)} (Δ ${signed(v - base)})`;
         hit.addEventListener("pointermove", (e) => showTip(html, e));
         hit.addEventListener("pointerleave", hideTip);
         y += rowH;
@@ -825,7 +868,7 @@
     const fx = X(full), bx = X(base), fRight = fx >= bx;
     place(fx, "MEMOIR " + fmt1(full), 6, fRight);
     place(bx, "SAM 3 " + fmt1(base), narrow ? 22 : 6, !fRight);
-    $("#table-chart-abl").innerHTML = tableHTML(["Variant", BENCH[b] + " " + MNAME[m], "Δ vs full", "Δ vs SAM 3"],
+    $(`#table-chart-${id}`).innerHTML = tableHTML([what[0].toUpperCase() + what.slice(1), BENCH[b] + " " + MNAME[m], "Δ vs full", "Δ vs SAM 3"],
       [["SAM 3", fmt1(base), signed(base - full), "–"], ["Full MEMOIR", fmt1(full), "–", signed(full - base)]]
         .concat(ABL.map((r) => { const v = r.v[b][mi]; return [r.n, fmt1(v), signed(v - full), signed(v - base)]; })));
   }
@@ -913,7 +956,7 @@
       rows.map((i) => [MC.f[i], gbs(MC.gpu.s[i]), gbs(MC.gpu.m[i]), gbs(MC.gpu.n[i]), compact(MC.tok.m[i]), compact(MC.tok.n[i])]));
   }
 
-  const charts = { "chart-split": drawSplit, "chart-gain": drawGain, "chart-abl": drawAbl, "chart-mem": drawMem };
+  const charts = { "chart-split": drawSplit, "chart-gain": drawGain, "chart-abl": drawAbl, "chart-riv": drawRiv, "chart-mem": drawMem };
   bindSeg($("#seg-split"), drawSplit);
   bindSeg($("#seg-base"), () => {            // results table: MEMOIR on SAM 3 (Table 1) or on SAM 2.1 (Table 11)
     const k = segValue($("#seg-base"));
@@ -923,6 +966,8 @@
   bindSeg($("#seg-gain"), drawGain);
   bindSeg($("#seg-abl-bench"), drawAbl);
   bindSeg($("#seg-abl-metric"), drawAbl);
+  bindSeg($("#seg-riv-bench"), drawRiv);
+  bindSeg($("#seg-riv-metric"), drawRiv);
   $$(".table-toggle").forEach((btn) => btn.addEventListener("click", () => {
     const t = $("#table-" + btn.dataset.for);
     t.hidden = !t.hidden;

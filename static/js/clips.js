@@ -7,7 +7,8 @@
  *   desc      one sentence under the title (optional)
  *   dataset   benchmark + split, shown as a chip
  *   duration  length of the video files in seconds (used to draw the timeline before the videos load)
- *   absent    [[start, end], ...] seconds where the target is out of view (ground truth empty),
+ *   absent    [[start, end], ...] seconds where the target is out of view (ground truth empty). Only a fallback:
+ *             the player uses the spans computed from the ground truth in clip_scores.js (tools/make_clip_scores.py),
  *             in the time of the video FILE
  *   marks     frames to flag on the timeline: { t: seconds, sam3: per-frame J, memoir: per-frame J }
  *   speed     playback speed-up of the exported video (default 1); the card shows real-time absence
@@ -20,7 +21,7 @@
  *
  * The clips below were picked from the paper runs (SAM 3 native vs. SAM 3 + MEMOIR) with the per-frame
  * scores computed against the ground truth: every return marked here is one where SAM 3 scores J = 0.00.
- * Absence intervals and J values come from those scores; tools/VIDEOS.md has the commands that render the
+ * Marks sit on annotated frames; their J values are the ones in clip_scores.js, computed from the masks the videos show; tools/VIDEOS.md has the commands that render the
  * videos (the script prints the same numbers).
  */
 window.MEMOIR_CLIPS = [
@@ -32,7 +33,7 @@ window.MEMOIR_CLIPS = [
     dataset: "SA-V val",
     duration: 21.92,
     absent: [[8.2, 16.2]],
-    marks: [{ t: 16.7, sam3: 0.00, memoir: 0.93 }],
+    marks: [{ t: 16.667, sam3: 0.00, memoir: 0.93 }],
     inside: "target_returns"     // also replayed in "Inside the memory": its jump button of that name
   },
   {
@@ -44,7 +45,7 @@ window.MEMOIR_CLIPS = [
     dataset: "LVOSv2 val",
     duration: 40.06,
     absent: [[2.6, 16.33], [35.43, 36.57], [37.6, 38.73]],
-    marks: [{ t: 19.9, sam3: 0.00, memoir: 0.88 }, { t: 38.9, sam3: 0.00, memoir: 0.90 }]
+    marks: [{ t: 19.944, sam3: 0.00, memoir: 0.86 }, { t: 38.889, sam3: 0.00, memoir: 0.89 }]
   },
   {
     id: "lvos-o6HCvWAH",
@@ -55,7 +56,7 @@ window.MEMOIR_CLIPS = [
     dataset: "LVOSv2 val",
     duration: 12.58,
     absent: [[3.9, 6.25]],
-    marks: [{ t: 6.5, sam3: 0.00, memoir: 0.99 }]
+    marks: [{ t: 6.5, sam3: 0.00, memoir: 0.98 }]
   },
   {
     id: "lvos-nfcT3owb",
@@ -66,7 +67,7 @@ window.MEMOIR_CLIPS = [
     dataset: "LVOSv2 val",
     duration: 17.58,
     absent: [[2.15, 5.65], [12.5, 15.65]],
-    marks: [{ t: 5.9, sam3: 0.00, memoir: 0.93 }, { t: 15.9, sam3: 0.00, memoir: 0.99 }]
+    marks: [{ t: 5.833, sam3: 0.00, memoir: 0.94 }, { t: 15.833, sam3: 0.00, memoir: 0.99 }]
   },
   {
     id: "sav-012436",
@@ -76,7 +77,7 @@ window.MEMOIR_CLIPS = [
     dataset: "SA-V val",
     duration: 18.92,
     absent: [[11.7, 17.7]],
-    marks: [{ t: 18.2, sam3: 0.00, memoir: 0.88 }]
+    marks: [{ t: 18.167, sam3: 0.00, memoir: 0.88 }]
   },
   {
     id: "sav-051343",
@@ -86,6 +87,6 @@ window.MEMOIR_CLIPS = [
     dataset: "SA-V val",
     duration: 22.54,
     absent: [[8.3, 10.8], [12.0, 16.7]],
-    marks: [{ t: 11.3, sam3: 0.00, memoir: 0.85 }, { t: 17.0, sam3: 0.00, memoir: 0.90 }]
+    marks: [{ t: 11.333, sam3: 0.00, memoir: 0.85 }, { t: 17.0, sam3: 0.00, memoir: 0.90 }]
   }
 ];

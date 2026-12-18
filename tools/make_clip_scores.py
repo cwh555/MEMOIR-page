@@ -1,62 +1,103 @@
 #!/usr/bin/env python3
 """Write static/js/clip_scores.js: per-frame J of SAM 3 and SAM 3 + MEMOIR for every clip in the player.
 
-Source: the per-frame scores of the paper runs, computed with the MOSE-api metric against the ground truth
-(6 fps scored frames; columns J, F_new, F, empty_gt):
-  MEMOIR: output/investigation/analysis/mose/perframe/<split>_SAM3Graph.npz
-  SAM 3 : output/investigation/analytics/perframe/<split>_SAM3native.npz
-Times are converted to each exported video's own clock: (t - start) / speed, matching render_comparison.py.
+The scores are computed from the very prediction masks the videos show (the same folders and frame selection as
+tools/VIDEOS.md / render_comparison.py), against the ground truth, so the score next to a frame always matches
+the mask drawn on it. J is the IoU of the object's predicted and ground-truth masks; where the ground truth is
+empty, J = 1 if the prediction is empty too and 0 otherwise (the convention of the benchmark toolkits).
+Ground truth exists at 6 fps (SA-V: every 4th frame; LVOSv2: every frame of the 6 fps folders).
 
-Output per clip: t (video seconds), s (SAM 3 J), m (MEMOIR J), e (1 if the ground truth is empty).
+Output per clip, in the time of the exported video ((source s - start) / speed):
+  t  seconds of each annotated frame       s, m  J of SAM 3 and of MEMOIR
+  e  1 where the ground truth is empty     a     [[start, end], ...] spans with an empty ground truth
+  zs, zm  where the ground truth is empty: % of the frame each model still marks (often a few stray pixels that
+          are hard to see in the video, yet J = 0 by the benchmark rule); 0 elsewhere
 """
 import json
 import os
+import sys
 
 import numpy as np
+from PIL import Image
 
-OUT_ROOT = "/work/u2045749/Memory-Framework-for-Video-Object-Segmentation/output/investigation"
-FPS = 6.0
-# clip id -> (split, "<video>/<object>", start seconds, end seconds or None, speed)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from render_comparison import list_frames, load_mask  # noqa: E402
+
+F = "/work/u2045749/memoir_frames"
+OURS = "/work/u2045749/Memory-Framework-for-Video-Object-Segmentation/output/SAM3Graph"
+SAM3 = "/work/u2045749/MEMOIR-cvpr/output/cvpr/ablations/native"
+# id: (split, video, object, fps, start, end, speed), as in tools/VIDEOS.md
 CLIPS = {
-    "sav-030268": ("sav_val", "sav_030268/001", 0, None, 1),
-    "lvos-EWCZAcdt": ("lvosv2", "EWCZAcdt/2", 65, 185, 3),
-    "lvos-o6HCvWAH": ("lvosv2", "o6HCvWAH/1", 100, 125, 2),
-    "lvos-nfcT3owb": ("lvosv2", "nfcT3owb/1", 80, 115, 2),
-    "sav-012436": ("sav_val", "sav_012436/000", 0, None, 1),
-    "sav-051343": ("sav_val", "sav_051343/000", 0, None, 1),
+    "sav-030268": ("sav_val", "sav_030268", 1, 24, 0, None, 1),
+    "lvos-EWCZAcdt": ("lvosv2", "EWCZAcdt", 2, 6, 65, 185, 3),
+    "lvos-o6HCvWAH": ("lvosv2", "o6HCvWAH", 1, 6, 100, 125, 2),
+    "lvos-nfcT3owb": ("lvosv2", "nfcT3owb", 1, 6, 80, 115, 2),
+    "sav-012436": ("sav_val", "sav_012436", 0, 24, 0, None, 1),
+    "sav-051343": ("sav_val", "sav_051343", 0, 24, 0, None, 1),
 }
 
 
-def load(path, keys):
-    d = np.load(path, allow_pickle=True)
-    table = dict(zip(d["keys"], d["data"]))
-    return {k: table[k] for k in keys}
+def gt_mask(split, video, obj, stem):
+    if split == "sav_val":
+        p = f"{F}/sav_val/Annotations_6fps/{video}/{obj:03d}/{stem}.png"
+        return (np.array(Image.open(p).convert("L")) > 0) if os.path.isfile(p) else None
+    p = f"{F}/valid/Annotations/{video}/{stem}.png"
+    return (np.array(Image.open(p)) == obj) if os.path.isfile(p) else None
+
+
+def pred(dir_, stem, obj, shape):
+    m = load_mask(dir_, stem, shape, [obj])
+    if m is None:
+        return np.zeros(shape, bool)
+    m = m > 0
+    if m.shape != shape:
+        m = np.array(Image.fromarray(m.astype(np.uint8)).resize((shape[1], shape[0]), Image.NEAREST)) > 0
+    return m
+
+
+def jaccard(p, g):
+    if not g.any():
+        return 1.0 if not p.any() else 0.0
+    return float((p & g).sum() / (p | g).sum())
 
 
 def main():
     out = {}
-    for split in sorted({c[0] for c in CLIPS.values()}):
-        keys = [c[1] for c in CLIPS.values() if c[0] == split]
-        ours = load(f"{OUT_ROOT}/analysis/mose/perframe/{split}_SAM3Graph.npz", keys)
-        sam3 = load(f"{OUT_ROOT}/analytics/perframe/{split}_SAM3native.npz", keys)
-        for cid, (sp, key, start, end, speed) in CLIPS.items():
-            if sp != split:
+    for cid, (split, video, obj, fps, start, end, speed) in CLIPS.items():
+        frames = f"{F}/sav_val/JPEGImages_24fps/{video}" if split == "sav_val" else f"{F}/valid/JPEGImages/{video}"
+        names = list_frames(frames)
+        idx = [i for i in range(len(names)) if i / fps >= start and (end is None or i / fps <= end)]
+        d = {"t": [], "s": [], "m": [], "e": [], "zs": [], "zm": []}
+        for i in idx:
+            stem = os.path.splitext(names[i])[0]
+            g = gt_mask(split, video, obj, stem)
+            if g is None:
                 continue
-            a, b = ours[key], sam3[key]
-            n = min(len(a), len(b))
-            idx = [i for i in range(n) if i / FPS >= start - 1e-6 and (end is None or i / FPS <= end + 1e-6)]
-            t0 = idx[0] / FPS
-            out[cid] = {
-                "t": [round((i / FPS - t0) / speed, 3) for i in idx],
-                "s": [round(float(b[i, 0]), 2) for i in idx],
-                "m": [round(float(a[i, 0]), 2) for i in idx],
-                "e": [int(a[i, 3] > 0) for i in idx],
-            }
+            ps, pm = pred(f"{SAM3}/{split}/pred/{video}", stem, obj, g.shape), pred(f"{OURS}/{split}/{video}", stem, obj, g.shape)
+            d["t"].append(round((i - idx[0]) / fps / speed, 3))
+            d["s"].append(round(jaccard(ps, g), 2))
+            d["m"].append(round(jaccard(pm, g), 2))
+            d["e"].append(int(not g.any()))
+            d["zs"].append(0 if g.any() else float(f"{100 * ps.mean():.2g}"))
+            d["zm"].append(0 if g.any() else float(f"{100 * pm.mean():.2g}"))
+        spans, k = [], 0                         # empty-GT spans: from the first empty frame to the next non-empty
+        while k < len(d["t"]):
+            if d["e"][k]:
+                j = k
+                while j + 1 < len(d["t"]) and d["e"][j + 1]:
+                    j += 1
+                spans.append([d["t"][k], d["t"][j + 1] if j + 1 < len(d["t"]) else round((len(idx) - 1) / fps / speed, 3)])
+                k = j + 1
+            else:
+                k += 1
+        d["a"] = spans
+        out[cid] = d
+        print(cid, len(d["t"]), "annotated frames; empty-GT spans:", spans)
     dst = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "static", "js", "clip_scores.js")
     with open(dst, "w") as f:
-        f.write("/* Generated by tools/make_clip_scores.py: per-frame J (6 fps scored frames) per clip. */\n")
+        f.write("/* Generated by tools/make_clip_scores.py: per-frame J of the masks shown in each video, 6 fps annotated frames. */\n")
         f.write("window.MEMOIR_SCORES = " + json.dumps(out, separators=(",", ":")) + ";\n")
-    print("wrote", os.path.normpath(dst), {k: len(v["t"]) for k, v in out.items()})
+    print("wrote", os.path.normpath(dst))
 
 
 if __name__ == "__main__":

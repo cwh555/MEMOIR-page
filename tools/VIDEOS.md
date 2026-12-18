@@ -64,8 +64,12 @@ Notes:
 - LVOSv2 frames and predictions are every 5th frame of the 30 fps source (6 fps), named `00000001`, `00000006`, ...;
   the script pairs frames and masks by file name, so `--fps 6` gives the right seconds.
 - SA-V predictions cover all 24 fps frames, so the SA-V clips play smoothly at 1×.
-- Each command prints the `clips.js` entry; its `duration`, `absent` and `marks` should match the ones already in
-  `static/js/clips.js`. If a duration differs slightly, copy the printed value.
+- Each command prints the `clips.js` entry; its `duration` should match the one already in `static/js/clips.js`. If
+  it differs slightly, copy the printed value.
+- Then regenerate the scores from the same masks: `python tools/make_clip_scores.py` (paths and cuts at its top, the
+  same as above). It writes `static/js/clip_scores.js`: per-frame J against the ground truth, the out-of-view spans
+  (the player uses these, not `absent` in `clips.js`), and the size of any false mask while the target is away.
+  Keep each mark in `clips.js` on an annotated frame, with the J values of that frame.
 - Check that each video is under about 10 MB; raise `--crf` (e.g. 28) or lower `--width` (panel width) if not.
 - The renderer writes one side-by-side video per clip (`static/videos/<id>.mp4`) with a keyframe every 1 s (`--gop`), so seeking never decodes more than a second of video. The bitrate is capped at 1.5 Mbit/s (`--maxrate`): with plain CRF the noisy SA-V clips (dancers at night, the calf) peaked at 3.9 and 4.1 Mbit/s and stuttered on slower connections. Add `size: [w, h]` to the clip's `clips.js` entry (the renderer prints the frame size).
 
