@@ -198,31 +198,77 @@
     if (on) raf = requestAnimationFrame(tick);
   }
 
-  function tick() {
-    const m = master();
-    const t = m.currentTime;
-    sides.forEach((s) => {
-      const v = vid[s];
-      if (v !== m && okSides().includes(s) && Math.abs(v.currentTime - t) > 0.12 && v.readyState >= 1) v.currentTime = t;
+  // Sync: the MEMOIR video is the clock. Small drift is absorbed by nudging the other video's playback rate
+  // (no seek, so no decoder restart); only drift above HARD_DRIFT is corrected with a seek, at most once a second.
+  // If either video is seeking or buffering, both are held paused until both can play again.
+  const SOFT_DRIFT = 0.03, HARD_DRIFT = 0.4;
+  let holding = false, holdSince = 0, lastHardSeek = 0;
+
+  function setTime(v, t) {          // never stack seeks: a seek requested mid-seek is applied on "seeked"
+    if (v.seeking) { v._pending = t; return; }
+    v._pending = null;
+    v.currentTime = t;
+  }
+  function setRate(v, r) { if (Math.abs(v.playbackRate - r) > 1e-3) v.playbackRate = r; }
+  function playAll() { okSides().forEach((s) => { const p = vid[s].play(); if (p) p.catch(() => {}); }); }
+
+  function syncStep() {
+    const m = master(), t = m.currentTime, ok = okSides(), now = performance.now();
+    const stalled = ok.some((s) => {
+      const v = vid[s], nearEnd = v.duration - v.currentTime < 0.25;   // no "future data" exists at the end
+      return v.seeking || v._pending != null || (v.readyState < 3 && !nearEnd && !v.ended);
     });
-    if (!dragging) updateUI(t);
+    if (stalled && !holding && ok.length > 1) {
+      holding = true; holdSince = now;
+      ok.forEach((s) => vid[s].pause());
+      return;
+    }
+    if (holding && (!stalled || now - holdSince > 4000)) {   // resume (the timeout guards against a stuck video)
+      holding = false;                                       // no seek here: a seek would start a new stall
+      playAll();
+      return;
+    }
+    if (holding) return;
+    ok.forEach((s) => {
+      const v = vid[s];
+      if (v === m) { setRate(v, rate); return; }
+      const d = v.currentTime - t;                           // > 0: this video is ahead of the clock
+      if (Math.abs(d) > HARD_DRIFT && now - lastHardSeek > 1000) { lastHardSeek = now; setRate(v, rate); setTime(v, t); }
+      else if (Math.abs(d) > SOFT_DRIFT) setRate(v, rate * (1 - Math.max(-0.15, Math.min(0.15, d))));
+      else setRate(v, rate);
+      if (v.paused && !v.ended) { const p = v.play(); if (p) p.catch(() => {}); }
+    });
+  }
+
+  function tick() {
+    if (playing) syncStep();
+    if (!dragging) updateUI(master().currentTime);
     if (playing) raf = requestAnimationFrame(tick);
   }
 
   function play() {
     if (!okSides().length) return;
-    const t = master().currentTime;
-    okSides().forEach((s) => { vid[s].currentTime = t; vid[s].playbackRate = rate; const p = vid[s].play(); if (p) p.catch(() => {}); });
+    const m = master(), t = m.currentTime;
+    holding = false;
+    okSides().forEach((s) => {
+      const v = vid[s];
+      setRate(v, rate);
+      if (v !== m && Math.abs(v.currentTime - t) > 1 / 60) setTime(v, t);
+    });
+    playAll();
     setPlaying(true);
   }
   function pause() {
     sides.forEach((s) => vid[s].pause());
     setPlaying(false);
-    updateUI(master().currentTime);
+    holding = false;
+    const m = master(), t = m.currentTime;   // paused frames line up exactly
+    okSides().forEach((s) => { const v = vid[s]; setRate(v, rate); if (v !== m && Math.abs(v.currentTime - t) > 1 / 60) setTime(v, t); });
+    updateUI(t);
   }
   function seek(t) {
     t = Math.max(0, Math.min(dur || 0, t));
-    okSides().forEach((s) => { if (vid[s].readyState >= 1) vid[s].currentTime = t; });
+    okSides().forEach((s) => { if (vid[s].readyState >= 1) setTime(vid[s], t); });
     updateUI(t);
   }
 
@@ -236,6 +282,7 @@
       const path = srcOf(cur, s);
       pane[s].classList.remove("missing");
       $(".pane-missing", pane[s]).textContent = "Video not added yet:\n" + path;
+      vid[s]._pending = null;
       vid[s].src = path;
       vid[s].load();
     });
@@ -261,6 +308,9 @@
       }
       const ds = okSides().map((x) => vid[x].duration).filter((d) => isFinite(d) && d > 0);
       if (ds.length) { dur = Math.min.apply(null, ds); drawTimeline(); updateUI(master().currentTime); }
+    });
+    v.addEventListener("seeked", () => {
+      if (v._pending != null) { const t = v._pending; v._pending = null; v.currentTime = t; }
     });
     v.addEventListener("ended", () => {
       if (v !== master()) return;
@@ -289,7 +339,7 @@
   });
 
   bindSeg($("#layout"), (b) => { player.dataset.layout = b.dataset.layout; });
-  bindSeg($("#speed"), (b) => { rate = +b.dataset.rate; sides.forEach((s) => (vid[s].playbackRate = rate)); });
+  bindSeg($("#speed"), (b) => { rate = +b.dataset.rate; sides.forEach((s) => setRate(vid[s], rate)); });
   $("#btn-jump").addEventListener("click", () => {
     const a = cur && (cur.absent || [])[0];
     if (!a) return;

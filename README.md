@@ -41,7 +41,7 @@ A missing image or video shows a placeholder naming the expected path.
 ### Videos
 
 Per clip, two MP4 files with the same length, frame rate and resolution:
-H.264, `yuv420p`, no audio, `+faststart`, about 854 px wide, ideally under 10 MB each
+H.264, `yuv420p`, no audio, `+faststart`, a keyframe every 0.5 s at fixed positions (`-g`, `-sc_threshold 0`; both videos of a pair must share the structure for smooth synced seeking), about 854 px wide, ideally under 10 MB each
 (trim long videos or speed them up). `tools/render_comparison.py` produces exactly this from the frame
 folder and the two prediction folders, and prints the matching `clips.js` entry:
 

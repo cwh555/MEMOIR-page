@@ -67,6 +67,7 @@ Notes:
 - Each command prints the `clips.js` entry; its `duration`, `absent` and `marks` should match the ones already in
   `static/js/clips.js`. If a duration differs slightly, copy the printed value.
 - Check that each video pair is under about 10 MB; raise `--crf` (e.g. 28) or lower `--width` if not.
+- The renderer puts a keyframe every 0.5 s (`--gop`), so the browser can seek and resync the pair without decoding seconds of video; keep it short.
 
 ## Where the clips come from
 

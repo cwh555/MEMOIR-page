@@ -104,10 +104,14 @@ def overlay(img, mask, alpha):
     return a.clip(0, 255).astype(np.uint8)
 
 
-def open_writer(path, w, h, fps, crf):
+def open_writer(path, w, h, fps, crf, gop):
+    # A keyframe every `gop` seconds at fixed positions (no scene-cut keyframes), so both videos of a pair have
+    # the same frame structure and a seek in the browser decodes at most `gop` seconds of frames.
+    k = max(1, round(fps * gop))
     cmd = [ffmpeg_exe(), "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
            "-s", f"{w}x{h}", "-r", f"{fps:.6f}", "-i", "-", "-an", "-c:v", "libx264", "-preset", "slow",
-           "-crf", str(crf), "-pix_fmt", "yuv420p", "-movflags", "+faststart", path]
+           "-crf", str(crf), "-g", str(k), "-keyint_min", str(k), "-sc_threshold", "0",
+           "-pix_fmt", "yuv420p", "-movflags", "+faststart", path]
     return subprocess.Popen(cmd, stdin=subprocess.PIPE)
 
 
@@ -126,6 +130,7 @@ def main():
     ap.add_argument("--obj", type=int, action="append", default=None, help="only draw this object id (repeatable); default: all objects")
     ap.add_argument("--alpha", type=float, default=0.55, help="mask opacity")
     ap.add_argument("--crf", type=int, default=26, help="x264 quality (lower = better, larger)")
+    ap.add_argument("--gop", type=float, default=0.5, help="seconds between keyframes (short = fast seeking)")
     ap.add_argument("--absent", action="append", default=[], help="source-time interval when the target is out of view, e.g. 72.8-114.2 (repeatable)")
     ap.add_argument("--mark", action="append", default=[], help="scored frame t[:J_sam3:J_memoir] in source time, e.g. 124.7:0.00:0.88 (repeatable)")
     ap.add_argument("--out", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "static", "videos"))
@@ -145,7 +150,7 @@ def main():
     out_fps = args.fps * args.speed / args.stride
     os.makedirs(args.out, exist_ok=True)
     paths = {s: os.path.join(args.out, f"{args.id}_{s}.mp4") for s in ("sam3", "memoir")}
-    writers = {s: open_writer(p, w, h, out_fps, args.crf) for s, p in paths.items()}
+    writers = {s: open_writer(p, w, h, out_fps, args.crf, args.gop) for s, p in paths.items()}
 
     for n, i in enumerate(idx):
         stem = os.path.splitext(names[i])[0]
