@@ -477,7 +477,7 @@
       text(s, cB, y, fmt1(b[i]), "val", "end");
       const x0 = X(Math.min(0, d[i])), x1 = X(Math.max(0, d[i]));
       svgEl("rect", { x: x0, y: y - 8, width: Math.max(2, x1 - x0), height: 16, rx: 4, fill: d[i] >= 0 ? C.ours : C.variant }, s);
-      text(s, d[i] >= 0 ? x1 + 7 : x0 - 7, y, signed(d[i]), "val", d[i] >= 0 ? "start" : "end");
+      text(s, x1 + 7, y, signed(d[i]), "val", "start");   // always right of the bar, also for a negative gain
       const html = `<b>${n}</b> · ${SPLIT.label[k]}<br>SAM 3 ${fmt1(a[i])}<br>SAM 3 + MEMOIR ${fmt1(b[i])}<br>${key(d[i] >= 0 ? C.ours : C.variant)}Δ <b>${signed(d[i])}</b>`;
       hit.addEventListener("pointermove", (e) => showTip(html, e));
       hit.addEventListener("pointerleave", hideTip);

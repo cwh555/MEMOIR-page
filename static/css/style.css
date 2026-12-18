@@ -153,6 +153,10 @@ figcaption { color: var(--ink-2); font-size: .93rem; margin-top: 12px; line-heig
 .stat:not(.muted) .stat-v { color: var(--orange-d); }
 .stat.muted .stat-v { color: var(--ink-3); }
 .stat-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin: 8px 0 36px; }
+.table-note { text-wrap: pretty; }
+@media (min-width: 981px) {   /* four tiles in a row: every label on one line, sized to the narrowest tile */
+  .stat-row .stat-l { white-space: nowrap; font-size: min(.83rem, 1.1vw); }
+}
 
 /* ---------- video demo ---------- */
 .demo-band { background: linear-gradient(180deg, var(--paper), #fdfcfa); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 56px 0 52px; margin-top: 56px; }
@@ -275,7 +279,7 @@ figcaption { color: var(--ink-2); font-size: .93rem; margin-top: 12px; line-heig
 .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
 table { width: 100%; border-collapse: collapse; font-size: .92rem; font-variant-numeric: tabular-nums; }
 th, td { padding: 8px 12px; text-align: right; white-space: nowrap; }
-th:first-child, td:first-child { text-align: left; }
+thead tr:first-child th:first-child, td:first-child { text-align: left; }   /* not the metric row: its first cell is SA-V val */
 thead th { background: var(--paper); font-weight: 600; color: var(--ink-2); }
 thead tr.metric th { font-weight: 400; font-size: .85rem; color: var(--ink-3); padding-top: 0; }
 thead tr:last-child th { border-bottom: 1px solid var(--line); }
