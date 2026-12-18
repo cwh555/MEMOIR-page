@@ -202,8 +202,8 @@ const JUMPS = [
   ["most_deletions", "Most deletions", { stage: "manage", mstep: "capacity" }],
   ["largest_retrieval", "Largest retrieval", { stage: "retrieve", rstep: "payload" }],
 ];
-const SPEEDS = [0.25, 0.5, 1, 2];
-const S = { level: "pipeline", t: 0, playing: false, speed: 0.5, detail: "detailed", stage: "retrieve", ins: "after",
+const SPEEDS = [0.25, 0.5, 1, 2, 4];
+const S = { level: "pipeline", t: 0, playing: false, speed: 2, detail: "detailed", stage: "retrieve", ins: "after",
             rstep: "route", it: 10, mstep: "before", pin: null };
 let R = null, view = null, viewOK = true;
 
@@ -217,12 +217,13 @@ async function boot() {
   await Promise.all([ensureDet(S.t), loadRegions(chunkOf(S.t))]);
   buildUI();
   try {
-    const { createView } = await import("./view3d.js?v=202612182355");
+    const { createView } = await import("./view3d.js?v=202612191200");
     view = createView($(".sgm-3d-host"), {
       index: IDX, atlasUrl: vurl(IMG + "atlas.jpg"), reducedMotion: reduce,
-      onHover: (h, x, y) => hover3d(h, x, y), onPick: (h) => pick3d(h), margins: overlayMargins,
+      onHover: (h, x, y) => hover3d(h, x, y), onPick: (h, e) => pick3d(h, e), margins: overlayMargins,
     });
     view.setRun(R);
+    view.setSpeed(S.speed);
   } catch (e) {
     viewOK = false;
     console.warn("[sgm] 3D view unavailable:", e);
@@ -273,7 +274,7 @@ function buildUI() {
   $(".sgm-fwd").addEventListener("click", () => { setPlaying(false); stepBy(1); });
   const sp = $(".sgm-speed");
   sp.innerHTML = SPEEDS.map((x) => `<option value="${x}" ${x === S.speed ? "selected" : ""}>${x}×</option>`).join("");
-  sp.addEventListener("change", () => { S.speed = +sp.value; if (S.playing) schedule(); });
+  sp.addEventListener("change", () => { S.speed = +sp.value; if (viewOK && view) view.setSpeed(S.speed); if (S.playing) schedule(); });
   $(".sgm-reset").addEventListener("click", () => view && view.resetView(...fitRange()));
   $(".sgm-unpin").addEventListener("click", () => { S.pin = null; update(); });
   $(".sgm-legend").addEventListener("click", (e) => {
@@ -312,7 +313,7 @@ function buildUI() {
   // 2D canvas hover
   const cv = $(".sgm-canvas");
   cv.addEventListener("pointermove", (e) => hover2d(e));
-  cv.addEventListener("pointerleave", () => hideTip());
+  cv.addEventListener("pointerleave", () => { hideTip(); if (viewOK && view) view.highlight(-1); });
   new ResizeObserver(() => draw2d()).observe($(".sgm-frame"));
 }
 function markSeg(seg, k) {
@@ -447,7 +448,7 @@ function applyBeat(i) {
   if (b.fgal != null) {
     const f = S.level === "partition" ? focusFrame() : S.t;
     startFgal(f, b.fgal && !reduce ? (b.dur * 0.85) / S.speed : 0);
-  }
+  } else settleFgal();
 }
 let stepping = false;
 async function stepBy(dir) {
@@ -1550,6 +1551,12 @@ async function startFgal(f, dur) {      // dur = 0: show the final partition at 
 }
 const easeIO = (x) => (x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2);
 function stopFgal() { cancelAnimationFrame(fgal.raf); fgal.running = false; }
+// At high speed a replay (or its download) can outlast its beat; it is completed at once rather than left redrawing
+// the panel of the next stage every frame.
+function settleFgal() {
+  if (fgal.loading) { fgalTok++; fgal.loading = false; fgal.f = -1; }
+  if (fgal.running) { cancelAnimationFrame(fgal.raf); applyMerges(fgal.codes.length); fgal.running = false; }
+}
 function find(p, x) { while (p[x] !== x) { p[x] = p[p[x]]; x = p[x]; } return x; }
 function applyMerges(n) {
   const p = fgal.parent, c = fgal.codes;
@@ -1585,17 +1592,109 @@ function paintFgalUI() {
 const tip = document.createElement("div");
 tip.className = "tip sgm-tip";
 tip.hidden = true;
+tip.innerHTML = `<canvas class="sgm-patch" aria-hidden="true"></canvas><div class="sgm-tiptxt"></div>`;
+const patchCv = tip.firstChild, tipTxt = tip.lastChild;
 document.body.appendChild(tip);
-function showTip(html, x, y) {
-  tip.innerHTML = html; tip.hidden = false;
+let tipNode = -1;                 // node whose appearance the tooltip shows (-1: text only)
+function showTip(html, x, y, node) {
+  if (tipTxt._h !== html) { tipTxt.innerHTML = html; tipTxt._h = html; }
+  tipNode = node ?? -1;
+  tip.classList.toggle("has-patch", tipNode >= 0 && drawPatch(tipNode));
+  tip.hidden = false;
   const pad = 14, w = tip.offsetWidth, h = tip.offsetHeight;
   let X = x + pad, Y = y + pad;
   if (X + w > innerWidth - 8) X = x - w - pad;
   if (Y + h > innerHeight - 8) Y = y - h - pad;
   tip.style.left = Math.max(4, X) + "px"; tip.style.top = Math.max(4, Y) + "px";
 }
-function hideTip() { tip.hidden = true; }
-function nodeTip(i) {
+function hideTip() { tip.hidden = true; tipNode = -1; }
+addEventListener("scroll", () => { if (!tip.hidden) hideTip(); }, { passive: true });   // a tapped tooltip is fixed
+
+// ------------------------------------------------------------------------------------------- node appearance
+// The pixels a node stores: its FGAL region (the cells of regions/cNNN.bin equal to its region id) cut out of the
+// frame image fNNN.jpg, around the region's bounding box with some context, the context faded and the region outlined.
+// Everything is drawn into canvases made once; only the hovered node's frame image and region chunk are fetched.
+const PATCH = 104;
+const pMask = document.createElement("canvas");
+pMask.width = pMask.height = 72;
+let pMaskData = null;
+const pTmp = document.createElement("canvas");
+const hovImgs = new Map();
+function hoverImg(f) {           // separate from the panel's cache, so sweeping over nodes never evicts its frames
+  if (imgCache.has(f)) return imgCache.get(f);
+  if (hovImgs.has(f)) return hovImgs.get(f);
+  const im = new Image();
+  im.decoding = "async";
+  im.onload = () => { if (tipNode >= 0 && R.nFrame[tipNode] === f && !tip.hidden) drawPatch(tipNode); };
+  im.src = vurl(IMG + `f${pad3(f)}.jpg`);
+  hovImgs.set(f, im);
+  if (hovImgs.size > 24) hovImgs.delete(hovImgs.keys().next().value);
+  return im;
+}
+function drawPatch(i) {          // false if the node has no cells (topology-only Anchor carrier)
+  const f = R.nFrame[i], reg = R.nRegion[i];
+  const lab = labels(f);
+  if (!lab) {
+    loadRegions(chunkOf(f)).then(() => { if (tipNode === i && !tip.hidden) showTipPatch(i); }, () => {});
+  }
+  const im = hoverImg(f), imOK = im.complete && im.naturalWidth > 0;
+  const dpr = Math.min(2, devicePixelRatio || 1), P = PATCH;
+  const key = `${i}:${!!lab}:${imOK}:${dpr}`;
+  if (patchCv._key === key) return patchCv._ok;
+  patchCv._key = key;
+  if (patchCv.width !== P * dpr) { patchCv.width = patchCv.height = pTmp.width = pTmp.height = P * dpr; patchCv.style.width = patchCv.style.height = P + "px"; }
+  const g = ctx2d(patchCv);
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.fillStyle = "#ece7df";
+  g.fillRect(0, 0, P, P);
+  if (!lab) return (patchCv._ok = true);       // neutral square until the region map arrives
+  if (!pMaskData) pMaskData = ctx2d(pMask).createImageData(72, 72);
+  const md = pMaskData.data;
+  let c0 = 72, c1 = -1, r0 = 72, r1 = -1;
+  for (let c = 0; c < 5184; c++) {
+    const on = lab[c] === reg;
+    md[c * 4 + 3] = on ? 255 : 0;
+    if (on) { const x = c % 72, y = (c / 72) | 0; if (x < c0) c0 = x; if (x > c1) c1 = x; if (y < r0) r0 = y; if (y > r1) r1 = y; }
+  }
+  if (c1 < 0) return (patchCv._ok = false);
+  ctx2d(pMask).putImageData(pMaskData, 0, 0);
+  // context around the box, then the crop scaled to fit the square in the frame's true aspect (grid cells are not square)
+  const mx = Math.max(2, Math.round((c1 - c0 + 1) * 0.3)), my = Math.max(2, Math.round((r1 - r0 + 1) * 0.3));
+  const C0 = Math.max(0, c0 - mx), C1 = Math.min(71, c1 + mx), R0 = Math.max(0, r0 - my), R1 = Math.min(71, r1 + my);
+  const cw = IDX.hw[1] / 72, chh = IDX.hw[0] / 72;
+  const sc = Math.min(P / ((C1 - C0 + 1) * cw), P / ((R1 - R0 + 1) * chh));
+  const dw = (C1 - C0 + 1) * cw * sc, dh = (R1 - R0 + 1) * chh * sc, dx = (P - dw) / 2, dy = (P - dh) / 2;
+  const src = imOK ? [C0 * im.naturalWidth / 72, R0 * im.naturalHeight / 72, (C1 - C0 + 1) * im.naturalWidth / 72, (R1 - R0 + 1) * im.naturalHeight / 72] : null;
+  if (src) { g.globalAlpha = 0.3; g.drawImage(im, ...src, dx, dy, dw, dh); g.globalAlpha = 1; }
+  // the region itself at full strength: the crop, cut by the cell mask
+  const t = ctx2d(pTmp);
+  t.setTransform(dpr, 0, 0, dpr, 0, 0);
+  t.globalCompositeOperation = "source-over";
+  t.clearRect(0, 0, P, P);
+  if (src) t.drawImage(im, ...src, dx, dy, dw, dh);
+  else { t.fillStyle = css(R.fg0[i] ? HEX.orangeL : HEX.grayB); t.fillRect(dx, dy, dw, dh); }
+  t.globalCompositeOperation = "destination-in";
+  t.imageSmoothingEnabled = false;
+  t.drawImage(pMask, C0, R0, C1 - C0 + 1, R1 - R0 + 1, dx, dy, dw, dh);
+  t.imageSmoothingEnabled = true;
+  t.globalCompositeOperation = "source-over";
+  g.drawImage(pTmp, 0, 0, P, P);
+  // outline along the cell boundaries of the region
+  const inR = (r, c) => r >= 0 && r < 72 && c >= 0 && c < 72 && lab[r * 72 + c] === reg;
+  const X = (c) => dx + (c - C0) * cw * sc, Y = (r) => dy + (r - R0) * chh * sc;
+  g.beginPath();
+  for (let r = r0 - 1; r <= r1; r++) for (let c = c0 - 1; c <= c1; c++) {
+    const a = inR(r, c);
+    if (a !== inR(r, c + 1)) { g.moveTo(X(c + 1), Y(r)); g.lineTo(X(c + 1), Y(r + 1)); }
+    if (a !== inR(r + 1, c)) { g.moveTo(X(c), Y(r + 1)); g.lineTo(X(c + 1), Y(r + 1)); }
+  }
+  g.lineCap = "round";
+  g.strokeStyle = "rgba(255,255,255,.9)"; g.lineWidth = 2.6; g.stroke();
+  g.strokeStyle = css(R.fg0[i] ? HEX.orangeD : HEX.ink); g.lineWidth = 1.2; g.stroke();
+  return (patchCv._ok = true);
+}
+function showTipPatch(i) { tip.classList.toggle("has-patch", drawPatch(i)); }
+function nodeTip(i, nb) {
   const v = lastVis, t = S.t;
   const st = v ? v.st : stateAt(R, R.kEnd[t]);
   const fg = st.fg[i];
@@ -1633,11 +1732,15 @@ function nodeTip(i) {
     }
   }
   if (e === "insert" && lastVis && lastVis.fresh && lastVis.fresh.has(i)) h += "<br><b>new</b>: inserted at this step";
+  if (nb) {
+    const parts = [["spatial", "spatial"], ["temporal", "temporal"], ["similarity", "similarity"]].filter(([k]) => nb[k]).map(([k, n]) => `${nb[k]} ${n}`);
+    h += `<br><span class="sgm-tipnb">${parts.length ? `linked: ${parts.join(" · ")} (enlarged)` : "no drawn edges in this view"}</span>`;
+  }
   return h;
 }
 function hover3d(h, x, y) {
   if (!h) { hideTip(); return; }
-  if (h.kind === "node") showTip(nodeTip(h.i), x, y);
+  if (h.kind === "node") showTip(nodeTip(h.i, h.nb), x, y, h.i);
   else if (h.kind === "plane") showTip(`<b>Frame ${h.i}</b> · ${fmtS(h.i, IDX.fps)}<br>click to show it on the right`, x, y);
   else if (h.kind === "anchor") {
     const v = lastVis;
@@ -1650,18 +1753,21 @@ function hover3d(h, x, y) {
     }
   }
 }
-function pick3d(h) {
+function pick3d(h, e) {
+  const touch = e && e.pointerType === "touch";
+  if (touch) hideTip();
   if (!h) return;
   const f = h.kind === "node" ? R.nFrame[h.i] : h.kind === "plane" ? h.i : null;
   if (f == null) return;
   S.pin = f;
   if (eff() === "partition") stopFgal();
   update();
+  if (touch && h.kind === "node") showTip(nodeTip(h.i, h.nb), e.clientX, e.clientY, h.i);   // what hover shows
 }
 function hover2d(e) {
   const cv = $(".sgm-canvas"), r = cv.getBoundingClientRect();
   const x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
-  if (x < 0 || y < 0 || x >= 1 || y >= 1) { hideTip(); return; }
+  if (x < 0 || y < 0 || x >= 1 || y >= 1) { hideTip(); if (viewOK && view) view.highlight(-1); return; }
   const f = focusNow;
   if (f < 0) return;
   const lab = labels(f);
@@ -1679,8 +1785,9 @@ function hover2d(e) {
     const v = lastVis;
     const rn = regionNodes(f, v ? v.k : R.kEnd[S.t]);
     const i = rn.get(reg);
-    if (i != null) h = nodeTip(i);
+    if (i != null) h = nodeTip(i, viewOK && view ? view.highlight(i) : null);
     else if (R.insEv[f] <= (v ? v.k : R.kEnd[S.t])) h += "<br>no longer in the graph";
+    if (i == null && viewOK && view) view.highlight(-1);
   }
   showTip(h, e.clientX, e.clientY);
 }

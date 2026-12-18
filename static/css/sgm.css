@@ -144,9 +144,15 @@
 .sgm-tlabel b { color: var(--ink); }
 .sgm-tlabel span { color: var(--ink-3); }
 .sgm-tip { max-width: 300px; }
+/* node tooltip with the region's appearance (cut out of its frame) beside the text */
+.sgm-tip .sgm-patch { display: none; flex: none; border-radius: 6px; }
+.sgm-tip.has-patch:not([hidden]) { display: flex; gap: 10px; align-items: flex-start; max-width: min(410px, calc(100vw - 16px)); }
+.sgm-tip.has-patch .sgm-patch { display: block; }
+.sgm-tip .sgm-tiptxt { min-width: 0; }
+.sgm-tip .sgm-tipnb { color: var(--ink-3); font-size: .78rem; }
 
 @media (max-width: 980px) {
-  .sgm-main { grid-template-columns: 1fr; height: auto; }
+  .sgm-main { grid-template-columns: minmax(0, 1fr); height: auto; }   /* minmax: the canvases must never widen the column */
   .sgm-info { flex: none; height: auto; min-height: 370px; overflow: visible; }   /* tallest text at 900 px: 362; grows rather than clips */
   .sgm-3d { min-height: 0; height: 420px; }
 }

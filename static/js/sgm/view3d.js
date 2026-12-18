@@ -194,21 +194,37 @@ export function createView(host, opts) {
 
   // ----------------------------------------------------------------- nodes / edges / halos / anchors / links
   let run = null, nodes = null, N = 0;
-  let sCur, sTgt, cCur, cTgt, nodePos, slotNode;   // only visible nodes / edges are drawn (compacted each write)
+  let sCur, sTgt, cCur, cTgt, nodePos, slotNode, nodeSlot;   // only visible nodes / edges are drawn (compacted each write)
   const edgeLayers = {};
   let layers = [];
   const dummy = new THREE.Object3D();
   const nodeGeo = new THREE.IcosahedronGeometry(1, 1);
   const nodeMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+  // Hover dimming: a per-instance flag (1 = hovered node or neighbour) and one uniform fade every other node towards
+  // the background, so hovering rewrites only the instances it enlarges, never the whole colour buffer.
+  const dimU = { value: 0 }, bgU = { value: new THREE.Color(BG) };
+  nodeMat.onBeforeCompile = (sh) => {
+    sh.uniforms.uDim = dimU;
+    sh.uniforms.uBg = bgU;
+    sh.vertexShader = sh.vertexShader
+      .replace("#include <common>", "#include <common>\nattribute float aHov;\nvarying float vHov;")
+      .replace("#include <color_vertex>", "#include <color_vertex>\nvHov = aHov;");
+    sh.fragmentShader = sh.fragmentShader
+      .replace("#include <common>", "#include <common>\nuniform float uDim;\nuniform vec3 uBg;\nvarying float vHov;")
+      .replace("#include <opaque_fragment>", "outgoingLight = mix(outgoingLight, uBg, uDim * (1.0 - vHov));\n#include <opaque_fragment>");
+  };
+  nodeMat.customProgramCacheKey = () => "sgm-hover";
 
   function clearRun() {
-    if (nodes) { scene.remove(nodes); nodes.dispose(); nodes = null; }
+    if (nodes) { scene.remove(nodes); nodes.geometry.dispose(); nodes.dispose(); nodes = null; }
     for (const k of Object.keys(edgeLayers)) {
       const L = edgeLayers[k];
       scene.remove(L.obj); L.obj.geometry.dispose(); L.obj.material.dispose();
+      scene.remove(L.hl); L.hl.geometry.dispose(); L.hl.material.dispose();
       delete edgeLayers[k];
     }
     layers = [];
+    hov = -1; hovN = 0; dimU.value = 0;
   }
   function layoutNodes() {
     for (let i = 0; i < N; i++) {
@@ -231,28 +247,51 @@ export function createView(host, opts) {
     cCur = new Float32Array(N * 3).fill(0.8); cTgt = new Float32Array(N * 3).fill(0.8);
     nodePos = new Float32Array(N * 3);
     slotNode = new Int32Array(N);
+    nodeSlot = new Int32Array(N).fill(-1);
+    hovK = new Float32Array(N);
+    hovMark = new Int32Array(N).fill(-1);
+    hovList = new Int32Array(N); hovSpare = new Int32Array(N);
+    nodes.geometry = nodeGeo.clone();     // own geometry: the per-instance hover flag lives on it
+    nodes.geometry.setAttribute("aHov", new THREE.InstancedBufferAttribute(new Float32Array(N), 1).setUsage(THREE.DynamicDrawUsage));
     layoutNodes();
     writeNodes();
     scene.add(nodes);
-    for (const [key, E] of Object.entries(r.edgeSets)) {
-      const M = E.a.length;
+    const mkLines = (style, n, col) => {
       const g = new THREE.BufferGeometry();
-      g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(M * 6), 3).setUsage(THREE.DynamicDrawUsage));
-      const col = new Float32Array(M * 8);
+      g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(n * 6), 3).setUsage(THREE.DynamicDrawUsage));
       g.setAttribute("color", new THREE.BufferAttribute(col, 4).setUsage(THREE.DynamicDrawUsage));
       // dashed layers: line distances kept in one preallocated attribute (computeLineDistances() would allocate
       // a new GPU buffer on every call)
-      if (E.style !== "solid") g.setAttribute("lineDistance", new THREE.BufferAttribute(new Float32Array(M * 2), 1).setUsage(THREE.DynamicDrawUsage));
-      const mat = E.style === "solid"
+      if (style !== "solid") g.setAttribute("lineDistance", new THREE.BufferAttribute(new Float32Array(n * 2), 1).setUsage(THREE.DynamicDrawUsage));
+      const mat = style === "solid"
         ? new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false })
         : new THREE.LineDashedMaterial({ vertexColors: true, transparent: true, depthWrite: false,
-                                         dashSize: E.style === "dash" ? 0.06 : 0.015, gapSize: E.style === "dash" ? 0.035 : 0.03 });
+                                         dashSize: style === "dash" ? 0.06 : 0.015, gapSize: style === "dash" ? 0.035 : 0.03 });
       const obj = new THREE.LineSegments(g, mat);
       obj.frustumCulled = false;
       obj.renderOrder = 2;
       scene.add(obj);
+      return obj;
+    };
+    for (const [key, E] of Object.entries(r.edgeSets)) {
+      const M = E.a.length;
+      const col = new Float32Array(M * 8);
+      const obj = mkLines(E.style, M, col);
+      // per-node edge lists (CSR), so a hover finds its edges without scanning the layer
+      const start = new Int32Array(N + 1), adj = new Int32Array(M * 2);
+      for (let j = 0; j < M; j++) { start[E.a[j] + 1]++; start[E.b[j] + 1]++; }
+      let maxDeg = 0;
+      for (let i = 0; i < N; i++) { maxDeg = Math.max(maxDeg, start[i + 1]); start[i + 1] += start[i]; }
+      const fillAt = start.slice(0, N);
+      for (let j = 0; j < M; j++) { adj[fillAt[E.a[j]]++] = j; adj[fillAt[E.b[j]]++] = j; }
+      // the hovered node's edges, redrawn on top at full strength; sized for the largest degree, never reallocated
+      const hlCol = new Float32Array(Math.max(1, maxDeg) * 8);
+      const hl = mkLines(E.style, Math.max(1, maxDeg), hlCol);
+      hl.renderOrder = 2.5;
+      hl.geometry.setDrawRange(0, 0);
       const L = { obj, col, M, a: E.a, b: E.b, style: E.style, aCur: new Float32Array(M), aTgt: new Float32Array(M),
-                  rgb: new Float32Array(M * 3), recolor: true };
+                  rgb: new Float32Array(M * 3), recolor: true, key, start, adj, hl, hlCol, hlN: 0,
+                  hlIdx: new Int32Array(Math.max(1, maxDeg)) };
       writeEdges(L);
       edgeLayers[key] = L;
       layers.push(L);
@@ -266,7 +305,7 @@ export function createView(host, opts) {
     halos.count = 1; anchorsMesh.count = 1;
     const tmp = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false }));
     scene.add(tmp);
-    const done = () => { scene.remove(tmp); tmp.geometry.dispose(); tmp.material.dispose(); halos.count = Math.min(H_MAX, haloList.length); anchorsMesh.count = aN; kick(); };
+    const done = () => { scene.remove(tmp); tmp.geometry.dispose(); tmp.material.dispose(); layoutHalos(); anchorsMesh.count = aN; kick(); };
     try {
       if (renderer.compileAsync) renderer.compileAsync(scene, camera).then(done, done);
       else { renderer.compile(scene, camera); done(); }
@@ -283,16 +322,25 @@ export function createView(host, opts) {
   halos.renderOrder = 4;
   scene.add(halos);
   let haloList = [];
+  const haloTmp = new THREE.Color();
   function layoutHalos() {
-    const tmp = new THREE.Color();
-    halos.count = Math.min(H_MAX, haloList.length);
-    for (let k = 0; k < halos.count; k++) {
+    const tmp = haloTmp;
+    const nh = Math.min(hov >= 0 ? H_MAX - 1 : H_MAX, haloList.length);
+    halos.count = nh + (hov >= 0 ? 1 : 0);
+    for (let k = 0; k < nh; k++) {
       const [i, hex, mul] = haloList[k];
       dummy.position.set(nodePos[i * 3], nodePos[i * 3 + 1], nodePos[i * 3 + 2]);
       dummy.scale.setScalar(Math.max(0.06, sTgt[i] * (mul || 1.9)));
       dummy.updateMatrix();
       halos.setMatrixAt(k, dummy.matrix);
       halos.setColorAt(k, tmp.set(hex));
+    }
+    if (hov >= 0) {                 // a dark shell marks the hovered node itself among its enlarged neighbours
+      dummy.position.set(nodePos[hov * 3], nodePos[hov * 3 + 1], nodePos[hov * 3 + 2]);
+      dummy.scale.setScalar(Math.max(sTgt[hov] * HOV_K, 0.06) * 1.45);
+      dummy.updateMatrix();
+      halos.setMatrixAt(nh, dummy.matrix);
+      halos.setColorAt(nh, tmp.set(0x23272d));
     }
     halos.instanceMatrix.needsUpdate = true;
     if (halos.instanceColor) halos.instanceColor.needsUpdate = true;
@@ -345,23 +393,31 @@ export function createView(host, opts) {
     scene.add(links);
   }
 
+  // drawn size: hovered nodes are enlarged, with a floor so that dimmed (tiny) nodes still become visible
+  const shown = (i) => { const s = sCur[i], k = hovK[i]; return k ? Math.max(s * k, k > 1.6 ? 0.06 : 0.04) : s; };
+  function setSlot(n, i) {
+    dummy.position.set(nodePos[i * 3], nodePos[i * 3 + 1], nodePos[i * 3 + 2]);
+    dummy.scale.setScalar(shown(i));
+    dummy.updateMatrix();
+    nodes.setMatrixAt(n, dummy.matrix);
+    nodes.geometry.attributes.aHov.array[n] = hovK[i] ? 1 : 0;
+  }
   function writeNodes() {
     const ic = nodes.instanceColor.array;
     let n = 0;
+    nodeSlot.fill(-1);
     for (let i = 0; i < N; i++) {
-      const s = sCur[i];
-      if (s < 1e-3) continue;
-      dummy.position.set(nodePos[i * 3], nodePos[i * 3 + 1], nodePos[i * 3 + 2]);
-      dummy.scale.setScalar(s);
-      dummy.updateMatrix();
-      nodes.setMatrixAt(n, dummy.matrix);
+      if (sCur[i] < 1e-3) continue;
+      setSlot(n, i);
       ic[n * 3] = cCur[i * 3]; ic[n * 3 + 1] = cCur[i * 3 + 1]; ic[n * 3 + 2] = cCur[i * 3 + 2];
+      nodeSlot[i] = n;
       slotNode[n++] = i;
     }
     nodes.count = n;
     nodes.boundingSphere = null;        // recomputed lazily when picking
     upload(nodes.instanceMatrix, n);
     upload(nodes.instanceColor, n);
+    upload(nodes.geometry.attributes.aHov, n);
   }
   function writeEdges(L) {           // only edges with visible alpha go into the draw range
     const { col, aCur: al, rgb, M, a, b } = L;
@@ -387,6 +443,73 @@ export function createView(host, opts) {
     if (ld) upload(L.obj.geometry.attributes.lineDistance, n * 2);
   }
 
+  // ----------------------------------------------------------------- hover: the node and its graph neighbours
+  // Enlarges the hovered node (and, less, the nodes it shares a drawn edge with), redraws those edges on top and
+  // fades the rest. Only the instances of the old and new neighbourhoods are rewritten; restoring is the same path.
+  let hov = -1, hovN = 0, hovK = null, hovMark = null, hovList = null, hovSpare = null, hovStamp = 0;
+  const HOV_K = 1.9, NB_K = 1.45;
+  const hovInfo = {};
+  function writeHl(L) {
+    const g = L.hl.geometry, pos = g.attributes.position.array, col = L.hlCol;
+    const ld = g.attributes.lineDistance ? g.attributes.lineDistance.array : null;
+    for (let n = 0; n < L.hlN; n++) {
+      const j = L.hlIdx[n], p = L.a[j] * 3, q = L.b[j] * 3, o = n * 6, c = n * 8;
+      pos[o] = nodePos[p]; pos[o + 1] = nodePos[p + 1]; pos[o + 2] = nodePos[p + 2];
+      pos[o + 3] = nodePos[q]; pos[o + 4] = nodePos[q + 1]; pos[o + 5] = nodePos[q + 2];
+      col[c] = col[c + 4] = L.rgb[j * 3];
+      col[c + 1] = col[c + 5] = L.rgb[j * 3 + 1];
+      col[c + 2] = col[c + 6] = L.rgb[j * 3 + 2];
+      col[c + 3] = col[c + 7] = 0.95;
+      if (ld) { ld[n * 2] = 0; ld[n * 2 + 1] = Math.hypot(pos[o + 3] - pos[o], pos[o + 4] - pos[o + 1], pos[o + 5] - pos[o + 2]); }
+    }
+    g.setDrawRange(0, L.hlN * 2);
+    upload(g.attributes.position, L.hlN * 2);
+    upload(g.attributes.color, L.hlN * 2);
+    if (ld) upload(g.attributes.lineDistance, L.hlN * 2);
+  }
+  function setHover(i, force) {     // i = node index or -1; returns the neighbour counts per edge layer
+    if (!nodes) return null;
+    if (i == null || i < 0 || i >= N || !(sCur[i] > 1e-3 || sTgt[i] > 1e-3)) i = -1;   // hidden nodes are not highlighted
+    if (i === hov && !force) return i >= 0 ? hovInfo : null;
+    const old = hovList, oldN = hovN;
+    for (let q = 0; q < oldN; q++) hovK[old[q]] = 0;
+    hovList = hovSpare; hovSpare = old; hovN = 0;
+    hov = i;
+    for (const L of layers) {
+      L.hlN = 0;
+      if (i < 0 || !L.obj.visible) { hovInfo[L.key] = 0; continue; }
+      const stamp = ++hovStamp;
+      for (let p = L.start[i]; p < L.start[i + 1]; p++) {
+        const j = L.adj[p];
+        if (L.aTgt[j] < 0.004) continue;            // edge not drawn in this state
+        const o = L.a[j] === i ? L.b[j] : L.a[j];
+        if (!(sTgt[o] > 1e-3) || o === i) continue;
+        L.hlIdx[L.hlN++] = j;
+        if (hovMark[o] !== stamp) { hovMark[o] = stamp; if (!hovK[o]) { hovK[o] = NB_K; hovList[hovN++] = o; } }
+      }
+      hovInfo[L.key] = L.hlN;
+    }
+    if (i >= 0) { hovK[i] = HOV_K; hovList[hovN++] = i; }
+    for (const L of layers) { writeHl(L); L.obj.material.opacity = i >= 0 ? 0.4 : 1; }
+    dimU.value = i >= 0 ? 0.45 : 0;
+    layoutHalos();
+    const im = nodes.instanceMatrix, ah = nodes.geometry.attributes.aHov;
+    let touched = 0;
+    const touch = (node) => {
+      const s = nodeSlot[node];
+      if (s < 0) return;
+      setSlot(s, node);
+      im.addUpdateRange(s * 16, 16); ah.addUpdateRange(s, 1);
+      touched++;
+    };
+    for (let q = 0; q < oldN; q++) touch(old[q]);
+    for (let q = 0; q < hovN; q++) touch(hovList[q]);
+    if (touched) { im.needsUpdate = true; ah.needsUpdate = true; nodes.boundingSphere = null; }
+    dirty = true;
+    if (!inStep) wake();
+    return i >= 0 ? hovInfo : null;
+  }
+
   // everything that depends on the layout parameters
   function relayout() {
     applyLay();
@@ -398,7 +521,7 @@ export function createView(host, opts) {
     if (run) {
       layoutNodes();
       writeNodes();
-      for (const L of layers) writeEdges(L);
+      for (const L of layers) { writeEdges(L); if (L.hlN) writeHl(L); }
     }
     layoutHalos();
     layoutAnchors();
@@ -428,12 +551,22 @@ export function createView(host, opts) {
     nowFrame = st.nowFrame ?? nowFrame;
     if (instant || reduce) snap();
     animating = true;
+    // the neighbourhood follows the new state (edges and nodes may have appeared or gone); under a resting mouse
+    // the node is picked again, so the tooltip follows playback too
+    if (hov >= 0) {
+      const gone = !(sTgt[hov] > 1e-3);
+      setHover(gone ? -1 : hov, true);
+      if (gone && !lastPtr) opts.onHover?.(null);
+    }
+    if (lastPtr) hoverReq = lastPtr;
     kick();
   }
-  function snap() {
+  function snap() {               // the animation loop writes only what still moves, so a jump is written here
     sCur.set(sTgt); cCur.set(cTgt);
-    for (const L of layers) L.aCur.set(L.aTgt);
+    for (const L of layers) { L.aCur.set(L.aTgt); L.recolor = true; }
     planeAlphaCur.set(planeAlphaTgt);
+    if (nodes) writeNodes();
+    writePlaneAlpha();
   }
   function setLayout(p, instant) {
     Object.assign(layT, p);
@@ -443,7 +576,7 @@ export function createView(host, opts) {
   }
   function setLayerVisible(key, on) {
     const L = edgeLayers[key];
-    if (L) { L.obj.visible = on; kick(); }
+    if (L) { L.obj.visible = on; L.hl.visible = on; if (hov >= 0) setHover(hov, true); kick(); }
   }
 
   // ----------------------------------------------------------------- labels (HTML overlay)
@@ -507,7 +640,7 @@ export function createView(host, opts) {
     if (instant || reduce) { kick(); return; }
     const to = { p: camera.position.clone(), t: controls.target.clone() };
     camera.position.copy(from.p); controls.target.copy(from.t);
-    camAnim = { from, to, t0: performance.now(), dur: 650 };
+    camAnim = { from, to, t0: performance.now(), dur: 650 / pace };
     kick();
   }
   function autoFit(f0, f1, instant) {
@@ -583,24 +716,40 @@ export function createView(host, opts) {
     }
     return null;
   }
+  // Touch has no hover: a tap on a node highlights it (until the next tap) and the app shows its tooltip.
   let downAt = null;
-  renderer.domElement.addEventListener("pointerdown", (e) => { downAt = [e.clientX, e.clientY]; });
+  renderer.domElement.addEventListener("pointerdown", (e) => {
+    downAt = [e.clientX, e.clientY];
+    if (e.pointerType === "touch") opts.onHover?.(null);      // the tooltip would not follow an orbit
+  });
   renderer.domElement.addEventListener("pointerup", (e) => {
     if (!downAt) return;
     const moved = Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]);
     downAt = null;
-    if (moved < 5) opts.onPick?.(pick(e.clientX, e.clientY), e);
+    if (moved >= 5) return;
+    const h = pick(e.clientX, e.clientY);
+    if (e.pointerType === "touch") {
+      const nb = setHover(h && h.kind === "node" ? h.i : -1);
+      if (nb) h.nb = nb;
+    }
+    opts.onPick?.(h, e);
   });
-  let hoverReq = null;
+  let hoverReq = null, lastPtr = null;
   renderer.domElement.addEventListener("pointermove", (e) => {
     if (e.pointerType === "touch") return;
-    hoverReq = [e.clientX, e.clientY];
+    hoverReq = lastPtr = [e.clientX, e.clientY];
     wake();
   });
-  renderer.domElement.addEventListener("pointerleave", () => { hoverReq = null; opts.onHover?.(null); });
+  renderer.domElement.addEventListener("pointerleave", (e) => {
+    if (e.pointerType === "touch") return;
+    hoverReq = lastPtr = null;
+    setHover(-1);
+    opts.onHover?.(null);
+  });
 
   // ----------------------------------------------------------------- loop (on demand)
-  let dirty = true, animating = false, layAnim = false, active = false, raf = 0, last = 0, cursor = "";
+  let dirty = true, animating = false, layAnim = false, active = false, raf = 0, last = 0, cursor = "", inStep = false;
+  let pace = 1;                     // playback speed above 1x shortens transitions and camera moves to match
   function wake() { if (active && !raf) raf = requestAnimationFrame(step); }
   function kick() { dirty = true; wake(); }
   controls.addEventListener("change", kick);
@@ -619,11 +768,15 @@ export function createView(host, opts) {
 
   function step(now) {
     raf = 0;
+    inStep = true;
+    try { stepBody(now); } finally { inStep = false; }
+  }
+  function stepBody(now) {
     if (!active) { last = 0; return; }
     const dt = last ? Math.min(0.1, (now - last) / 1000) : 1 / 60;
     last = now;
     let more = false;
-    const a = 1 - Math.exp(-dt / 0.085);
+    const a = 1 - Math.exp(-dt / (0.085 / pace));     // transitions keep up with fast playback
     if (layAnim) {
       let mv = false;
       for (const k of ["time", "spread", "images"]) {
@@ -675,6 +828,8 @@ export function createView(host, opts) {
     }
     if (hoverReq) {
       const h = pick(hoverReq[0], hoverReq[1]);
+      const nb = setHover(h && h.kind === "node" ? h.i : -1);
+      if (nb) h.nb = nb;
       opts.onHover?.(h, hoverReq[0], hoverReq[1]);
       const c = h ? "pointer" : "grab";
       if (c !== cursor) { renderer.domElement.style.cursor = c; cursor = c; }
@@ -700,6 +855,8 @@ export function createView(host, opts) {
 
   return {
     setRun, setState, setLayout, setLayerVisible, setActive, resize, setNowLabel, autoFit, setFocusImage,
+    highlight: (i) => setHover(i ?? -1),
+    setSpeed: (x) => { pace = Math.min(4, Math.max(1, x || 1)); },
     resetView: (f0, f1) => { userMoved = false; fitTo(f0, f1); },
     renderOnce: kick,
     hasTex: (f) => !!hasTex[f],
