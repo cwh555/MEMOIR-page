@@ -34,7 +34,7 @@ If you use a local server instead, pick one that supports HTTP Range requests
 | `static/images/sgm.jpg` | Fig. 4, structured graph memory | cropped from PDF |
 | `static/images/retrieval.jpg` | Fig. 5, QCGR at reappearance (LVOSv2) | cropped from PDF |
 | `static/images/qualitative.jpg` | Fig. 8, long disappearance | cropped from PDF |
-| `static/videos/<id>_{sam3,memoir}.mp4` | comparison videos, one pair per clip in `clips.js` | **to add** |
+| `static/videos/<id>_{sam3,memoir}.mp4` | comparison videos, one pair per clip in `clips.js` | **to add**, see `tools/VIDEOS.md` |
 
 A missing image or video shows a placeholder naming the expected path.
 

@@ -1,0 +1,82 @@
+# Rendering the comparison videos
+
+The six clips in `static/js/clips.js` come from two benchmark splits. The predictions of both runs are still
+on disk; only the JPEG frames have to be downloaded again.
+
+| Clip id | Video | Object | Split | Window | Speed |
+|---|---|---|---|---|---|
+| `sav-030268` | `sav_030268` | 1 | SA-V val | full (21.9 s, 24 fps) | 1× |
+| `sav-012436` | `sav_012436` | 0 | SA-V val | full (18.9 s) | 1× |
+| `sav-051343` | `sav_051343` | 0 | SA-V val | full (22.5 s) | 1× |
+| `lvos-EWCZAcdt` | `EWCZAcdt` | 2 | LVOSv2 val | 65–185 s (6 fps) | 3× |
+| `lvos-o6HCvWAH` | `o6HCvWAH` | 1 | LVOSv2 val | 100–125 s | 2× |
+| `lvos-nfcT3owb` | `nfcT3owb` | 1 | LVOSv2 val | 80–115 s | 2× |
+
+## 1. Download only what is needed
+
+| Split | Source | Keep after extracting |
+|---|---|---|
+| SA-V val | `sav_val.tar` from <https://ai.meta.com/datasets/segment-anything-video-downloads/> (links are generated after accepting the license; about 16 GB) | `sav_val/JPEGImages_24fps/{sav_030268,sav_012436,sav_051343}` |
+| LVOSv2 val | "Eval" Google Drive / Baidu link on <https://github.com/lingyihongfd/lvos> | `valid/JPEGImages/{EWCZAcdt,o6HCvWAH,nfcT3owb}` |
+
+Extract only those folders, then delete the archives (paths inside the archives may differ slightly: list
+them first with `tar -tf sav_val.tar | head` / `unzip -l valid.zip | head`):
+
+```bash
+mkdir -p ~/memoir_frames && cd ~/memoir_frames
+tar -xf sav_val.tar --wildcards 'sav_val/JPEGImages_24fps/sav_030268/*' \
+    'sav_val/JPEGImages_24fps/sav_012436/*' 'sav_val/JPEGImages_24fps/sav_051343/*' && rm sav_val.tar
+unzip -q valid.zip 'valid/JPEGImages/EWCZAcdt/*' 'valid/JPEGImages/o6HCvWAH/*' \
+    'valid/JPEGImages/nfcT3owb/*' && rm valid.zip
+```
+
+## 2. Render
+
+```bash
+pip install numpy pillow imageio-ffmpeg
+F=~/memoir_frames
+OURS=/work/u2045749/Memory-Framework-for-Video-Object-Segmentation/output/SAM3Graph
+SAM3=/work/u2045749/MEMOIR-cvpr/output/cvpr/ablations/native
+R="python tools/render_comparison.py"
+
+$R --id sav-030268 --obj 1 --fps 24 --frames $F/sav_val/JPEGImages_24fps/sav_030268 \
+   --sam3 $SAM3/sav_val/pred/sav_030268 --memoir $OURS/sav_val/sav_030268 \
+   --absent 8.2-16.2 --mark 16.7:0.00:0.93
+$R --id sav-012436 --obj 0 --fps 24 --frames $F/sav_val/JPEGImages_24fps/sav_012436 \
+   --sam3 $SAM3/sav_val/pred/sav_012436 --memoir $OURS/sav_val/sav_012436 \
+   --absent 11.7-17.7 --mark 18.2:0.00:0.88
+$R --id sav-051343 --obj 0 --fps 24 --frames $F/sav_val/JPEGImages_24fps/sav_051343 \
+   --sam3 $SAM3/sav_val/pred/sav_051343 --memoir $OURS/sav_val/sav_051343 \
+   --absent 8.3-10.8 --absent 12.0-16.7 --mark 11.3:0.00:0.85 --mark 17.0:0.00:0.90
+
+$R --id lvos-EWCZAcdt --obj 2 --fps 6 --start 65 --end 185 --speed 3 --frames $F/valid/JPEGImages/EWCZAcdt \
+   --sam3 $SAM3/lvosv2/pred/EWCZAcdt --memoir $OURS/lvosv2/EWCZAcdt \
+   --absent 72.8-114.0 --absent 171.3-174.7 --absent 177.8-181.2 --mark 124.7:0.00:0.88 --mark 181.7:0.00:0.90
+$R --id lvos-o6HCvWAH --obj 1 --fps 6 --start 100 --end 125 --speed 2 --frames $F/valid/JPEGImages/o6HCvWAH \
+   --sam3 $SAM3/lvosv2/pred/o6HCvWAH --memoir $OURS/lvosv2/o6HCvWAH \
+   --absent 107.8-112.5 --mark 113.0:0.00:0.99
+$R --id lvos-nfcT3owb --obj 1 --fps 6 --start 80 --end 115 --speed 2 --frames $F/valid/JPEGImages/nfcT3owb \
+   --sam3 $SAM3/lvosv2/pred/nfcT3owb --memoir $OURS/lvosv2/nfcT3owb \
+   --absent 84.3-91.3 --absent 105.0-111.3 --mark 91.8:0.00:0.93 --mark 111.8:0.00:0.99
+```
+
+Notes:
+- LVOSv2 frames and predictions are every 5th frame of the 30 fps source (6 fps), named `00000001`, `00000006`, ...;
+  the script pairs frames and masks by file name, so `--fps 6` gives the right seconds.
+- SA-V predictions cover all 24 fps frames, so the SA-V clips play smoothly at 1×.
+- Each command prints the `clips.js` entry; its `duration`, `absent` and `marks` should match the ones already in
+  `static/js/clips.js`. If a duration differs slightly, copy the printed value.
+- Check that each video pair is under about 10 MB; raise `--crf` (e.g. 28) or lower `--width` if not.
+
+## Where the clips come from
+
+Picked from the per-frame scores of the paper runs, computed against the ground truth before the data was removed:
+`output/investigation/analysis/mose/perframe/<split>_SAM3Graph.npz` (MEMOIR) and
+`output/investigation/analytics/perframe/<split>_SAM3native.npz` (SAM 3). Selection rule: the target is out of
+view for at least 2 s, and over the first 3 s after its return SAM 3 averages J ≤ 0.35 while MEMOIR averages
+J ≥ 0.7. That gives 24 events (12 LVOSv2, 7 SA-V val, 5 SA-V test); the six above are among the clearest.
+
+Frames used for the rendered videos are in `/work/u2045749/memoir_frames/` (SA-V val: `sav_val/`, LVOSv2 val:
+`valid/`, about 1 GB in total). SA-V val was streamed once from the signed tar URL and only these folders were
+kept; LVOSv2 val members were fetched individually from the official Google Drive `valid.zip` with HTTP range
+requests. The SA-V absence intervals and marks above were checked against the ground-truth annotations.

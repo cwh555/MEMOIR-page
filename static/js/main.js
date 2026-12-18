@@ -110,12 +110,14 @@
       const b = document.createElement("button");
       b.className = "ccard";
       b.type = "button";
-      const absent = (c.absent || []).reduce((a, [s, e]) => a + (e - s), 0);
+      const sp = c.speed || 1;
+      const absent = sp * Math.max(0, ...(c.absent || []).map(([s, e]) => e - s));  // longest absence, real seconds
       const m = (c.marks || []).find((k) => k.sam3 != null && k.memoir != null);
       b.innerHTML =
         `<div class="t"></div>${c.desc ? '<div class="d"></div>' : ""}<div class="meta">` +
         `<span class="chip"></span>` +
         (absent > 0 ? `<span class="chip">absent ${absent.toFixed(absent < 10 ? 1 : 0)} s</span>` : "") +
+        (sp !== 1 ? `<span class="chip">${sp}× speed</span>` : "") +
         (m ? `<span class="chip j"><i>J</i> ${m.sam3.toFixed(2)} → <b>${m.memoir.toFixed(2)}</b></span>` : "") +
         `</div>`;
       $(".t", b).textContent = c.title;
@@ -240,7 +242,11 @@
       pane[s].classList.add("missing");
     });
     v.addEventListener("loadedmetadata", () => {
-      if (v.videoWidth && v.videoHeight) sides.forEach((x) => (pane[x].style.aspectRatio = v.videoWidth + " / " + v.videoHeight));
+      if (v.videoWidth && v.videoHeight) {
+        // portrait videos (SA-V) are letterboxed into a 4:5 pane so two of them fit side by side
+        const ar = Math.max(v.videoWidth / v.videoHeight, 0.8);
+        sides.forEach((x) => (pane[x].style.aspectRatio = String(ar)));
+      }
       const ds = okSides().map((x) => vid[x].duration).filter((d) => isFinite(d) && d > 0);
       if (ds.length) { dur = Math.min.apply(null, ds); drawTimeline(); updateUI(master().currentTime); }
     });

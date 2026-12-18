@@ -50,8 +50,10 @@ def list_frames(d):
     return sorted(f for f in os.listdir(d) if f.lower().endswith(exts))
 
 
-def load_mask(pred_dir, stem, shape):
-    """Return an int array (0 = background, k = object k) or None if there is no prediction."""
+def load_mask(pred_dir, stem, shape, objs=None):
+    """Return an int array (0 = background, k = object k) or None if there is no prediction.
+
+    objs: optional list of object ids to keep (palette index, or SA-V object folder number)."""
     p = os.path.join(pred_dir, stem + ".png")
     if os.path.isfile(p):
         m = np.array(Image.open(p))
@@ -59,18 +61,28 @@ def load_mask(pred_dir, stem, shape):
             flat = m.reshape(-1, m.shape[2])
             _, inv = np.unique(flat, axis=0, return_inverse=True)
             m = inv.reshape(m.shape[:2])
-        return m.astype(np.int32)
+        m = m.astype(np.int32)
+        if objs:
+            keep = np.zeros_like(m)
+            for k, o in enumerate(objs, 1):
+                keep[m == o] = k
+            m = keep
+        return m
     # SA-V layout: <pred_dir>/<obj_id>/<frame>.png, one binary mask per object
     subs = sorted(s for s in os.listdir(pred_dir) if os.path.isdir(os.path.join(pred_dir, s)))
+    if objs:
+        subs = [s for o in objs for s in subs if s.isdigit() and int(s) == o]
     if not subs:
         return None
-    out, found = np.zeros(shape, np.int32), False
+    out = None  # masks are at source resolution; overlay() resizes them to the output frame
     for k, s in enumerate(subs, 1):
         q = os.path.join(pred_dir, s, stem + ".png")
         if os.path.isfile(q):
-            found = True
-            out[np.array(Image.open(q).convert("L")) > 0] = k
-    return out if found else None
+            b = np.array(Image.open(q).convert("L")) > 0
+            if out is None:
+                out = np.zeros(b.shape, np.int32)
+            out[b] = k
+    return out
 
 
 def overlay(img, mask, alpha):
@@ -111,6 +123,7 @@ def main():
     ap.add_argument("--speed", type=float, default=1.0, help="playback speed-up of the exported video")
     ap.add_argument("--stride", type=int, default=1, help="keep every n-th frame")
     ap.add_argument("--width", type=int, default=854, help="output width in pixels (height follows)")
+    ap.add_argument("--obj", type=int, action="append", default=None, help="only draw this object id (repeatable); default: all objects")
     ap.add_argument("--alpha", type=float, default=0.55, help="mask opacity")
     ap.add_argument("--crf", type=int, default=26, help="x264 quality (lower = better, larger)")
     ap.add_argument("--absent", action="append", default=[], help="source-time interval when the target is out of view, e.g. 72.8-114.2 (repeatable)")
@@ -138,7 +151,7 @@ def main():
         stem = os.path.splitext(names[i])[0]
         img = np.array(Image.open(os.path.join(args.frames, names[i])).convert("RGB").resize((w, h), Image.BILINEAR))
         for s, pred in (("sam3", args.sam3), ("memoir", args.memoir)):
-            m = load_mask(pred, stem, (h, w))
+            m = load_mask(pred, stem, (h, w), args.obj)
             writers[s].stdin.write(overlay(img, m, args.alpha).tobytes())
         if n % 100 == 0:
             print(f"\r{n + 1}/{len(idx)} frames", end="", flush=True)
