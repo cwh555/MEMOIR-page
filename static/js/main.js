@@ -248,16 +248,80 @@
     if (playing) raf = requestAnimationFrame(tick);
   }
 
+  // Each clip is downloaded completely (a few MB) before it plays, so playback and seeking never wait for the
+  // network; the next clip is fetched in the background. Falls back to streaming the file directly (file://,
+  // old browsers, or any fetch error).
+  const vcache = {};                              // url -> { p: Promise<src>, got, total, onprog, ctl, done }
+  function fetchVideo(url) {
+    if (vcache[url]) return vcache[url];
+    const e = (vcache[url] = { got: 0, total: 0, onprog: null, done: false, ctl: window.AbortController ? new AbortController() : null });
+    e.p = (async () => {
+      if (location.protocol === "file:" || !window.fetch || !window.ReadableStream) return url;
+      const r = await fetch(url, e.ctl ? { signal: e.ctl.signal } : {});
+      if (!r.ok || !r.body) return url;
+      e.total = +r.headers.get("content-length") || 0;
+      const reader = r.body.getReader(), parts = [];
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        parts.push(value); e.got += value.length;
+        if (e.onprog) e.onprog(e);
+      }
+      return URL.createObjectURL(new Blob(parts, { type: "video/mp4" }));
+    })().catch(() => url).then((src) => { e.done = true; return src; });
+    return e;
+  }
+  function abortOthers(keep) {                    // free the bandwidth for the clip that was just chosen
+    Object.keys(vcache).forEach((u) => {
+      const e = vcache[u];
+      if (u !== keep && !e.done && e.ctl) { e.ctl.abort(); delete vcache[u]; }
+    });
+  }
+  const loadBar = $(".stage-loading i", stage), loadTxt = $(".stage-loading span", stage);
+  let loadSeq = 0, wantPlay = false, ready = false, inView = false, curIdx = -1;
+
+  function startLoad() {                          // called once the player is near the viewport
+    if (!cur || ready || stage.classList.contains("fetching")) return;
+    abortOthers(srcOf(cur));
+    const seq = loadSeq, e = fetchVideo(srcOf(cur));
+    stage.classList.add("fetching");
+    const prog = (x) => {
+      if (seq !== loadSeq) return;
+      const f = x.total ? x.got / x.total : 0;
+      loadBar.style.transform = `scaleX(${f})`;
+      loadTxt.textContent = x.total ? `Loading video ${Math.round(100 * f)}%` : "Loading video…";
+    };
+    e.onprog = prog; prog(e);
+    e.p.then((src) => {
+      if (seq !== loadSeq) return;
+      stage.classList.remove("fetching");
+      ready = true;
+      video.src = src;
+      video.load();
+      setTimeout(prefetchNext, 1500);
+    });
+  }
+  // The next clip is fetched only while nothing plays, so the download never competes with playback.
+  function prefetchNext() {
+    if (playing || !ready || (navigator.connection && navigator.connection.saveData)) return;
+    const nxt = clips[(curIdx + 1) % clips.length];
+    if (nxt && nxt !== cur) fetchVideo(srcOf(nxt));
+  }
+  video.addEventListener("canplay", () => { if (wantPlay) { wantPlay = false; play(); } });
+
   function play() {
     if (stage.classList.contains("missing")) return;
+    if (!ready || video.readyState < 2) { wantPlay = true; startLoad(); setPlaying(true); return; }
     video.playbackRate = rate;
     const p = video.play();
     if (p) p.catch(() => setPlaying(false));
     setPlaying(true);
   }
   function pause() {
+    wantPlay = false;
     video.pause();
     setPlaying(false);
+    setTimeout(prefetchNext, 800);
     updateUI(video.currentTime);
   }
   function seek(t) {                              // never stack seeks: one requested mid-seek runs on "seeked"
@@ -271,7 +335,7 @@
 
   // Panel geometry: the video holds [SAM 3 | GAP | MEMOIR]; the stage shows both or crops to one.
   function layoutStage() {
-    const W = video.videoWidth, H = video.videoHeight;
+    const W = video.videoWidth || (cur && cur.size && cur.size[0]), H = video.videoHeight || (cur && cur.size && cur.size[1]);
     if (!W || !H) return;
     const pw = (W - GAP) / 2;
     player.style.setProperty("--ar-full", W / H);
@@ -286,13 +350,18 @@
     if (!cur) return;
     $$(".ccard").forEach((b, j) => { b.classList.toggle("on", j === i); b.setAttribute("aria-pressed", j === i); });
     pause();
+    curIdx = i;
+    loadSeq++; ready = false;
     dur = cur.duration || 0;
     const path = srcOf(cur);
-    stage.classList.remove("missing");
+    stage.classList.remove("missing", "fetching");
     $(".pane-missing", stage).textContent = "Video not added yet:\n" + path;
     video._pending = null;
-    video.src = path;
+    video.removeAttribute("src");
     video.load();
+    loadBar.style.transform = "scaleX(0)";
+    layoutStage();                                // from clips.js size, before the video arrives
+    if (inView) startLoad();
     const firstEnd = (cur.absent || [])[0];
     $("#btn-jump").disabled = !firstEnd;
     $("#btn-jump").style.display = firstEnd ? "" : "none";
@@ -340,10 +409,12 @@
     play();
   });
 
-  // pause when the player scrolls out of view
+  // pause when the player scrolls out of view; start downloading when it comes near
   if ("IntersectionObserver" in window) {
     new IntersectionObserver((es) => es.forEach((e) => { if (!e.isIntersecting && playing) pause(); }), { threshold: 0 }).observe(player);
-  }
+    new IntersectionObserver((es) => es.forEach((e) => { inView = e.isIntersecting; if (inView) startLoad(); }),
+      { rootMargin: "800px 0px" }).observe(player);
+  } else { inView = true; }
 
   const strip = $("#clips"), prevB = $(".strip-btn.prev"), nextB = $(".strip-btn.next");
   function stripButtons() {

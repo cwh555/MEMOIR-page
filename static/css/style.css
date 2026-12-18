@@ -212,6 +212,15 @@ figcaption { color: var(--ink-2); font-size: .93rem; margin-top: 12px; line-heig
 .pane-score .bad { color: #b3261e; }
 .pane-score .mid { color: #8a5a00; }
 .pane-missing { position: absolute; inset: 0; display: none; white-space: pre-line; place-items: center; padding: 24px; text-align: center; color: #c9cdd3; font: 500 .85rem/1.5 "JetBrains Mono", monospace; background: repeating-linear-gradient(135deg, #24282d 0 12px, #2a2e34 12px 24px); }
+.stage-loading {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 3; display: none;
+  flex-direction: column; align-items: center; gap: 8px; padding: 12px 18px; border-radius: 12px;
+  background: rgba(35, 39, 45, .86); color: #fff; font-size: .85rem; font-weight: 600;
+}
+.stage-loading b { display: block; width: 160px; height: 4px; border-radius: 999px; background: rgba(255,255,255,.25); overflow: hidden; }
+.stage-loading i { display: block; height: 100%; background: var(--orange-l); transform: scaleX(0); transform-origin: left; transition: transform .15s; }
+.stage.fetching .stage-loading { display: flex; }
+.stage.fetching video { opacity: .35; }
 .stage.missing { aspect-ratio: 16 / 9; }
 .stage.missing .pane-missing { display: grid; z-index: 2; border-radius: 12px; }
 .player-status { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 3; padding: 4px 14px; border-radius: 999px; font-size: .85rem; font-weight: 700; color: #fff; background: rgba(35, 39, 45, .88); pointer-events: none; opacity: 0; transition: opacity .2s; white-space: nowrap; }

@@ -108,13 +108,13 @@ GAP = 12                     # px between the two panels; static/js/main.js uses
 GAP_RGB = (250, 248, 244)    # page background (--paper), so the panels read as two cards
 
 
-def open_writer(path, w, h, fps, crf, gop):
+def open_writer(path, w, h, fps, crf, gop, maxrate):
     # A keyframe every `gop` seconds at fixed positions (no scene-cut keyframes): seeking or scrubbing in the
     # browser decodes at most `gop` seconds of frames.
     k = max(1, round(fps * gop))
     cmd = [ffmpeg_exe(), "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
            "-s", f"{w}x{h}", "-r", f"{fps:.6f}", "-i", "-", "-an", "-c:v", "libx264", "-preset", "slow",
-           "-crf", str(crf), "-profile:v", "high", "-g", str(k), "-keyint_min", str(k), "-sc_threshold", "0",
+           "-crf", str(crf), "-maxrate", f"{maxrate}M", "-bufsize", f"{2 * maxrate}M", "-profile:v", "high", "-g", str(k), "-keyint_min", str(k), "-sc_threshold", "0",
            "-pix_fmt", "yuv420p", "-movflags", "+faststart", path]
     return subprocess.Popen(cmd, stdin=subprocess.PIPE)
 
@@ -135,6 +135,9 @@ def main():
     ap.add_argument("--obj", type=int, action="append", default=None, help="only draw this object id (repeatable); default: all objects")
     ap.add_argument("--alpha", type=float, default=0.55, help="mask opacity")
     ap.add_argument("--crf", type=int, default=26, help="x264 quality (lower = better, larger)")
+    ap.add_argument("--maxrate", type=float, default=1.5,
+                    help="bitrate cap in Mbit/s (capped CRF); noisy, high-motion scenes otherwise peak at 4 Mbit/s and "
+                         "stall on slower connections")
     ap.add_argument("--gop", type=float, default=1.0, help="seconds between keyframes (short = fast seeking)")
     ap.add_argument("--absent", action="append", default=[], help="source-time interval when the target is out of view, e.g. 72.8-114.2 (repeatable)")
     ap.add_argument("--mark", action="append", default=[], help="scored frame t[:J_sam3:J_memoir] in source time, e.g. 124.7:0.00:0.88 (repeatable)")
@@ -158,7 +161,7 @@ def main():
     # One video per clip, SAM 3 left and SAM 3 + MEMOIR right: the two results can never drift apart, and the
     # browser decodes and downloads a single stream.
     path = os.path.join(args.out, f"{args.id}.mp4")
-    writer = open_writer(path, 2 * w + GAP, h, out_fps, args.crf, args.gop)
+    writer = open_writer(path, 2 * w + GAP, h, out_fps, args.crf, args.gop, args.maxrate)
     canvas = np.empty((h, 2 * w + GAP, 3), np.uint8)
     canvas[:, w:w + GAP] = GAP_RGB
 
@@ -188,7 +191,7 @@ def main():
         if len(parts) == 3:
             k["sam3"], k["memoir"] = float(parts[1]), float(parts[2])
         marks.append(k)
-    entry = {"id": args.id, "title": "TODO", "desc": "TODO", "dataset": "TODO",
+    entry = {"id": args.id, "size": [2 * w + GAP, h], "title": "TODO", "desc": "TODO", "dataset": "TODO",
              "duration": round(len(idx) / out_fps, 2), "absent": absent, "marks": marks}
     print("\nAdd to static/js/clips.js:\n  " + json.dumps(entry, ensure_ascii=False) + ",")
     if args.speed != 1:

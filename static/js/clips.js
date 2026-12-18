@@ -12,6 +12,7 @@
  *   marks     frames to flag on the timeline: { t: seconds, sam3: per-frame J, memoir: per-frame J }
  *   speed     playback speed-up of the exported video (default 1); the card shows real-time absence
  *   src       override the video path if it does not follow the <id>.mp4 pattern
+ *   size      [width, height] of the video in pixels (lays out the player before the video has loaded)
  *
  * The two videos of a clip must have the same length and frame rate; they are played in lock-step.
  *
@@ -23,6 +24,7 @@
 window.MEMOIR_CLIPS = [
   {
     id: "sav-030268",
+    size: [1092, 960],
     title: "Back on the dance floor after 8 s",
     desc: "The paper's Fig. 1 video. When the person returns, SAM 3's recent memory holds only stale frames from the exit; MEMOIR retrieves earlier views.",
     dataset: "SA-V val",
@@ -32,6 +34,7 @@ window.MEMOIR_CLIPS = [
   },
   {
     id: "lvos-EWCZAcdt",
+    size: [1612, 450],
     speed: 3,
     title: "A skateboard, 41 s out of view",
     desc: "The paper's Fig. 5 video, a parking garage at 3×. After the long absence, and again at two later returns, SAM 3 loses the board.",
@@ -42,6 +45,7 @@ window.MEMOIR_CLIPS = [
   },
   {
     id: "lvos-o6HCvWAH",
+    size: [1612, 450],
     speed: 2,
     title: "A red double-decker bus",
     desc: "Filmed from another bus at dusk, 2×. SAM 3 never recovers after this 4.7 s absence (video J 0.40); MEMOIR does (0.96).",
@@ -52,6 +56,7 @@ window.MEMOIR_CLIPS = [
   },
   {
     id: "lvos-nfcT3owb",
+    size: [1612, 450],
     speed: 2,
     title: "One white koi among look-alikes",
     desc: "A koi pond at night, 2×. The fish leaves the view twice within 30 s; each time MEMOIR finds the same one again.",
@@ -62,6 +67,7 @@ window.MEMOIR_CLIPS = [
   },
   {
     id: "sav-012436",
+    size: [1092, 954],
     title: "A calf back after 6 s",
     desc: "A small black calf in a village lane leaves the view for 6 s near the end of the video.",
     dataset: "SA-V val",
@@ -71,6 +77,7 @@ window.MEMOIR_CLIPS = [
   },
   {
     id: "sav-051343",
+    size: [1092, 972],
     title: "The right arm among many dancers",
     desc: "A night festival dance; the target is one dancer's arm. At both returns SAM 3 has no mask or the wrong arm (video J 0.36 vs. 0.85).",
     dataset: "SA-V val",

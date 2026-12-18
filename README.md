@@ -41,7 +41,7 @@ A missing image or video shows a placeholder naming the expected path.
 ### Videos
 
 Per clip, one MP4 file:
-H.264, `yuv420p`, no audio, `+faststart`, one video per clip with both results side by side (SAM 3 left, SAM 3 + MEMOIR right, a 12 px strip in the page colour between them; `GAP` in `tools/render_comparison.py` and `static/js/main.js` must match), panels 800 px wide (landscape) or 540 px (portrait), a keyframe every 1 s at fixed positions, ideally under 10 MB each. A single video keeps the two results in sync by construction; the "SAM 3" and "MEMOIR" layouts crop it
+H.264, `yuv420p`, no audio, `+faststart`, one video per clip with both results side by side (SAM 3 left, SAM 3 + MEMOIR right, a 12 px strip in the page colour between them; `GAP` in `tools/render_comparison.py` and `static/js/main.js` must match), panels 800 px wide (landscape) or 540 px (portrait), a keyframe every 1 s at fixed positions, bitrate capped at 1.5 Mbit/s (`--maxrate`; noisy SA-V scenes otherwise peak near 4 Mbit/s and stall on slower connections), ideally under 5 MB each. The player downloads a clip completely before playing it. A single video keeps the two results in sync by construction; the "SAM 3" and "MEMOIR" layouts crop it
 (trim long videos or speed them up). `tools/render_comparison.py` produces exactly this from the frame
 folder and the two prediction folders, and prints the matching `clips.js` entry:
 
