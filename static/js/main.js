@@ -92,6 +92,7 @@
     if (!car) return;
     const SLIDE_OF = [0, 1, 2, 1];          // step -> slide: SGM (1) and BAM (3) share the memory figure
     const slides = $$(".mcar-slide", car), dots = $$(".mcar-dots [data-go]", car), steps = $$(".steps [data-go]", car);
+    const wide = matchMedia("(min-width: 981px)");   // figure beside the steps
     let cur = 0;
     function go(i, focusIn) {
       cur = (i + 4) % 4;
@@ -110,15 +111,26 @@
         if (on && focusIn === list) b.focus();
       }));
     }
-    car.addEventListener("click", (e) => { const b = e.target.closest("[data-go]"); if (b) go(+b.dataset.go); });
+    car.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-go]");
+      if (!b) return;
+      go(+b.dataset.go);
+      // narrow screens: the figure is above the step list; bring it back into view if it scrolled away
+      if (!wide.matches && b.classList.contains("step") && view.getBoundingClientRect().top < 0)
+        view.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+    });
     [dots, steps].forEach((list) => list.forEach((b) => b.addEventListener("keydown", (e) => {
       if (e.key === "ArrowRight" || e.key === "ArrowLeft") { go(cur + (e.key === "ArrowRight" ? 1 : -1), list); e.preventDefault(); }
     })));
     const view = $(".mcar-view", car);
-    function fit() {                         // height of the active slide (animated by CSS)
-      const s = slides.find((x) => +x.dataset.slide === SLIDE_OF[cur]);
-      if (s) view.style.height = s.offsetHeight + "px";
+    // Wide screens (figure beside the steps): as tall as the tallest slide, so switching never moves the page.
+    // Narrow screens: the active slide's height (animated by CSS).
+    function fit() {
+      const h = wide.matches ? Math.max(...slides.map((x) => x.offsetHeight))
+        : (slides.find((x) => +x.dataset.slide === SLIDE_OF[cur]) || slides[0]).offsetHeight;
+      view.style.height = h + "px";
     }
+    wide.addEventListener ? wide.addEventListener("change", fit) : wide.addListener(fit);
     if ("ResizeObserver" in window) { const ro = new ResizeObserver(fit); slides.forEach((s) => ro.observe(s)); }
     else addEventListener("resize", fit);
     // swipe on touch screens

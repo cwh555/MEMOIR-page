@@ -112,25 +112,33 @@ figcaption { color: var(--ink-2); font-size: .93rem; margin-top: 12px; line-heig
 }
 
 /* ---------- method ---------- */
-.steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-top: 12px; }
-/* Method carousel: slides share one grid cell and cross-fade; JS animates the block's height to the active
-   slide's height. */
-.mcar-view { display: grid; margin-top: 8px; overflow: hidden; transition: height .3s ease; }
+/* Method carousel. Wide screens: figure left, step list right; the figure area is as tall as the tallest
+   slide (set by JS), so switching never moves the page; slides sit at the top, level with the steps. Narrow screens:
+   figure above the steps, height follows the active slide. Slides share one grid cell and cross-fade. */
+.mcar { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 26px; align-items: start; margin-top: 8px; }
+.mcar-view { display: grid; overflow: hidden; transition: height .3s ease; }
 .mcar-slide { grid-area: 1 / 1; align-self: start; transition: opacity .25s ease, visibility .25s; }
 .mcar-slide:not(.on) { opacity: 0; visibility: hidden; }
 .mcar-slide .method-row { margin-top: 0; }
-.mcar-dots { display: flex; justify-content: center; gap: 2px; margin-top: 14px; }
+.mcar-dots { display: flex; justify-content: center; gap: 2px; margin-top: 12px; }
 .mcar-dots button { width: 22px; height: 22px; padding: 0; border: 0; background: none; cursor: pointer; display: grid; place-items: center; }
 .mcar-dots button::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--line-2); transition: background .2s, transform .2s; }
 .mcar-dots button:hover::before { background: var(--ink-3); }
 .mcar-dots button[aria-selected="true"]::before { background: var(--orange); transform: scale(1.25); }
+/* Step list: every card shows its number and title; only the selected one opens its text. */
+.steps { display: flex; flex-direction: column; gap: 10px; }
 .step {
-  padding: 20px; border: 1px solid var(--line); border-radius: var(--radius); background: #fff;
+  padding: 13px 16px; border: 1px solid var(--line); border-radius: var(--radius); background: #fff;
   font: inherit; color: inherit; text-align: left; cursor: pointer; width: 100%;
-  display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start;
-  transition: border-color .15s, box-shadow .15s, transform .15s;
+  display: grid; grid-template-rows: auto 0fr;
+  transition: border-color .15s, box-shadow .15s, grid-template-rows .3s ease;
 }
-.step:hover { border-color: var(--orange-l); transform: translateY(-2px); }
+.step:hover { border-color: var(--orange-l); }
+.step[aria-selected="true"] { grid-template-rows: auto 1fr; }
+.step-head { display: flex; align-items: center; gap: 12px; }
+.step-head h3 { margin: 0; font-size: 1.02rem; }
+.step-body { min-height: 0; overflow: hidden; }
+.step-body p { padding-top: 10px; }
 .step[aria-selected="true"] { border-color: var(--orange-l); background: linear-gradient(180deg, var(--peach), #fff 75%); box-shadow: var(--shadow); }
 .step[aria-selected="true"] .step-num { background: var(--orange); }
 .step h3 { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
@@ -138,12 +146,22 @@ figcaption { color: var(--ink-2); font-size: .93rem; margin-top: 12px; line-heig
 .step p { margin: 0; font-size: .95rem; color: var(--ink-2); line-height: 1.55; }
 .step-num {
   width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: .85rem;
-  color: #fff; background: var(--green); margin-bottom: 10px;
+  color: #fff; background: var(--green); flex: none;
 }
 .method-row { display: grid; grid-template-columns: 1.65fr 1fr; gap: 18px; margin-top: 18px; align-items: stretch; }
 .bound-card { border: 1px solid var(--line); border-radius: var(--radius); background: var(--paper); padding: 20px 22px; display: flex; flex-direction: column; }
 .bound-card .note:first-of-type { margin-top: 0; }
 .bound-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 16px 0 6px; }
+/* In the carousel the memory slide stacks the figure over a flat card: text left, stat tiles right. */
+.mcar-slide .method-row { grid-template-columns: 1fr; gap: 14px; }
+@media (min-width: 641px) {
+  .mcar-slide .bound-card { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); column-gap: 22px;
+    grid-template-areas: "h s" "n1 s" "n2 s"; align-content: start; padding: 16px 20px; }
+  .mcar-slide .bound-card h3 { grid-area: h; margin: 0 0 4px; }
+  .mcar-slide .bound-card .note:first-of-type { grid-area: n1; }
+  .mcar-slide .bound-card .note:last-of-type { grid-area: n2; margin-bottom: 0; }
+  .mcar-slide .bound-stats { grid-area: s; margin: 0; align-self: center; }
+}
 
 /* stat tiles */
 .stat { display: flex; flex-direction: column; gap: 2px; padding: 14px 16px; background: #fff; border: 1px solid var(--line); border-radius: 12px; }
@@ -331,14 +349,13 @@ td sup { color: var(--ink-3); }
 
 /* ---------- responsive ---------- */
 @media (max-width: 980px) {
-  .steps { grid-template-columns: repeat(2, 1fr); }
+  .mcar { grid-template-columns: 1fr; gap: 14px; }
   .method-row { grid-template-columns: 1fr; }
   .strip-btn { display: none; }
   .results-grid { grid-template-columns: 1fr; }
   .stat-row { grid-template-columns: repeat(2, 1fr); }
 }
 @media (max-width: 640px) {
-  .steps { grid-template-columns: 1fr; }
   .figure.framed { padding: 8px; }
 }
 @media (prefers-reduced-motion: reduce) {
