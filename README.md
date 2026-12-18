@@ -67,3 +67,9 @@ GitHub repository *Settings → Pages → Build and deployment*: Source **Deploy
 branch **main**, folder **/ (root)**. The page is then served at `https://<user>.github.io/MEMOIR-page/`.
 
 Page layout inspired by the [Nerfies](https://github.com/nerfies/nerfies.github.io) project page.
+
+## Cache busting
+
+GitHub Pages lets browsers cache files for 10 minutes. `index.html` loads the CSS and JS with a `?v=<timestamp>`
+suffix; bump it whenever those files change (e.g. `sed -i -E 's/\?v=[0-9]+/?v='$(date +%Y%m%d%H%M)'/g' index.html`)
+so visitors get the new files immediately. A hard reload (Cmd+Shift+R) also bypasses the cache.

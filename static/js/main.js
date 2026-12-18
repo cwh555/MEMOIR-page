@@ -150,15 +150,26 @@
     $("#t-dur").textContent = fmtTime(dur);
   }
 
-  function setScores() {
-    const m = cur && (cur.marks || []).find((k) => k.sam3 != null && k.memoir != null);
+  const SCORES = window.MEMOIR_SCORES || {};
+  function liveScores(t) {
+    const d = cur && SCORES[cur.id];
     sides.forEach((s) => {
       const el = $(`[data-score="${s}"]`, player);
-      if (!m) { el.innerHTML = ""; return; }
-      const v = m[s];
-      el.innerHTML = `<i>J</i> <span class="${v >= 0.5 ? "ok" : "bad"}">${v.toFixed(2)}</span> @ ${fmt1(m.t)} s`;
-      el.title = `Per-frame J at ${fmt1(m.t)} s (frame marked on the timeline)`;
+      if (!d || !d.t.length || t < d.t[0] - 1e-3) { el.innerHTML = ""; return; }
+      let lo = 0, hi = d.t.length - 1;          // last scored frame at or before t
+      while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (d.t[mid] <= t + 1e-3) lo = mid; else hi = mid - 1; }
+      const j = (s === "sam3" ? d.s : d.m)[lo];
+      if (d.e[lo]) {
+        el.innerHTML = j >= 0.5 ? `no target <span class="ok">✓ empty</span>` : `no target <span class="bad">✗ false mask</span>`;
+      } else {
+        el.innerHTML = `<i>J</i> <span class="${j >= 0.7 ? "ok" : j >= 0.4 ? "mid" : "bad"}">${j.toFixed(2)}</span>`;
+      }
     });
+  }
+
+  function setScores() {
+    sides.forEach((s) => { $(`[data-score="${s}"]`, player).title = "Per-frame J against the ground truth (6 fps scored frames)"; });
+    liveScores(0);
   }
 
   function updateUI(t) {
@@ -166,6 +177,7 @@
     $("#tl-fill").style.width = p * 100 + "%";
     $("#tl-head").style.left = p * 100 + "%";
     $("#t-cur").textContent = fmtTime(t);
+    liveScores(t);
     tl.setAttribute("aria-valuenow", t.toFixed(1));
     tl.setAttribute("aria-valuetext", fmtTime(t));
     let msg = "", back = false;
@@ -243,8 +255,8 @@
     });
     v.addEventListener("loadedmetadata", () => {
       if (v.videoWidth && v.videoHeight) {
-        // portrait videos (SA-V) are letterboxed into a 4:5 pane so two of them fit side by side
-        const ar = Math.max(v.videoWidth / v.videoHeight, 0.8);
+        // portrait videos (SA-V) are letterboxed into a square pane so two of them fit side by side
+        const ar = Math.max(v.videoWidth / v.videoHeight, 1);
         sides.forEach((x) => (pane[x].style.aspectRatio = String(ar)));
       }
       const ds = okSides().map((x) => vid[x].duration).filter((d) => isFinite(d) && d > 0);
@@ -290,7 +302,17 @@
     new IntersectionObserver((es) => es.forEach((e) => { if (!e.isIntersecting && playing) pause(); }), { threshold: 0 }).observe(player);
   }
 
-  if (clips.length) { renderCards(); loadClip(0); }
+  const strip = $("#clips"), prevB = $(".strip-btn.prev"), nextB = $(".strip-btn.next");
+  function stripButtons() {
+    prevB.hidden = strip.scrollLeft < 4;
+    nextB.hidden = strip.scrollLeft + strip.clientWidth > strip.scrollWidth - 4;
+  }
+  prevB.addEventListener("click", () => strip.scrollBy({ left: -strip.clientWidth * 0.8, behavior: "smooth" }));
+  nextB.addEventListener("click", () => strip.scrollBy({ left: strip.clientWidth * 0.8, behavior: "smooth" }));
+  strip.addEventListener("scroll", stripButtons, { passive: true });
+  addEventListener("resize", stripButtons);
+
+  if (clips.length) { renderCards(); loadClip(0); stripButtons(); }
   else $("#videos").hidden = true;
 
   /* ================================================================= CHARTS */
