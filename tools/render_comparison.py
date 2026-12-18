@@ -5,10 +5,10 @@ Reads the JPEG frames of one benchmark video and the prediction PNGs written by 
 evaluator (palette PNG with one index per object, as for DAVIS / YouTube-VOS / MOSE / LVOS,
 or SA-V's one folder of binary PNGs per object), overlays the masks, and writes
 
-    static/videos/<id>_sam3.mp4
-    static/videos/<id>_memoir.mp4
+    static/videos/<id>.mp4
 
-with identical length and frame rate, then prints the clips.js entry for them.
+one video with SAM 3 on the left and SAM 3 + MEMOIR on the right (a GAP-px strip in the page colour between
+them), then prints the clips.js entry for it.
 
 Example (LVOSv2, 6 fps annotations, keep 60-130 s, play at 2x):
 
@@ -104,13 +104,17 @@ def overlay(img, mask, alpha):
     return a.clip(0, 255).astype(np.uint8)
 
 
+GAP = 12                     # px between the two panels; static/js/main.js uses the same value
+GAP_RGB = (250, 248, 244)    # page background (--paper), so the panels read as two cards
+
+
 def open_writer(path, w, h, fps, crf, gop):
-    # A keyframe every `gop` seconds at fixed positions (no scene-cut keyframes), so both videos of a pair have
-    # the same frame structure and a seek in the browser decodes at most `gop` seconds of frames.
+    # A keyframe every `gop` seconds at fixed positions (no scene-cut keyframes): seeking or scrubbing in the
+    # browser decodes at most `gop` seconds of frames.
     k = max(1, round(fps * gop))
     cmd = [ffmpeg_exe(), "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
            "-s", f"{w}x{h}", "-r", f"{fps:.6f}", "-i", "-", "-an", "-c:v", "libx264", "-preset", "slow",
-           "-crf", str(crf), "-g", str(k), "-keyint_min", str(k), "-sc_threshold", "0",
+           "-crf", str(crf), "-profile:v", "high", "-g", str(k), "-keyint_min", str(k), "-sc_threshold", "0",
            "-pix_fmt", "yuv420p", "-movflags", "+faststart", path]
     return subprocess.Popen(cmd, stdin=subprocess.PIPE)
 
@@ -126,11 +130,12 @@ def main():
     ap.add_argument("--end", type=float, default=None, help="last second to keep (source time)")
     ap.add_argument("--speed", type=float, default=1.0, help="playback speed-up of the exported video")
     ap.add_argument("--stride", type=int, default=1, help="keep every n-th frame")
-    ap.add_argument("--width", type=int, default=854, help="output width in pixels (height follows)")
+    ap.add_argument("--width", type=int, default=None,
+                    help="width of one panel in pixels (height follows); default 800 for landscape, 540 for portrait")
     ap.add_argument("--obj", type=int, action="append", default=None, help="only draw this object id (repeatable); default: all objects")
     ap.add_argument("--alpha", type=float, default=0.55, help="mask opacity")
     ap.add_argument("--crf", type=int, default=26, help="x264 quality (lower = better, larger)")
-    ap.add_argument("--gop", type=float, default=0.5, help="seconds between keyframes (short = fast seeking)")
+    ap.add_argument("--gop", type=float, default=1.0, help="seconds between keyframes (short = fast seeking)")
     ap.add_argument("--absent", action="append", default=[], help="source-time interval when the target is out of view, e.g. 72.8-114.2 (repeatable)")
     ap.add_argument("--mark", action="append", default=[], help="scored frame t[:J_sam3:J_memoir] in source time, e.g. 124.7:0.00:0.88 (repeatable)")
     ap.add_argument("--out", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "static", "videos"))
@@ -145,25 +150,29 @@ def main():
         sys.exit("no frames in the requested time window")
 
     first = Image.open(os.path.join(args.frames, names[idx[0]])).convert("RGB")
-    w = args.width - args.width % 2
+    pw = args.width or (540 if first.height > first.width else 800)
+    w = pw - pw % 2
     h = int(round(first.height * w / first.width / 2)) * 2
     out_fps = args.fps * args.speed / args.stride
     os.makedirs(args.out, exist_ok=True)
-    paths = {s: os.path.join(args.out, f"{args.id}_{s}.mp4") for s in ("sam3", "memoir")}
-    writers = {s: open_writer(p, w, h, out_fps, args.crf, args.gop) for s, p in paths.items()}
+    # One video per clip, SAM 3 left and SAM 3 + MEMOIR right: the two results can never drift apart, and the
+    # browser decodes and downloads a single stream.
+    path = os.path.join(args.out, f"{args.id}.mp4")
+    writer = open_writer(path, 2 * w + GAP, h, out_fps, args.crf, args.gop)
+    canvas = np.empty((h, 2 * w + GAP, 3), np.uint8)
+    canvas[:, w:w + GAP] = GAP_RGB
 
     for n, i in enumerate(idx):
         stem = os.path.splitext(names[i])[0]
         img = np.array(Image.open(os.path.join(args.frames, names[i])).convert("RGB").resize((w, h), Image.BILINEAR))
-        for s, pred in (("sam3", args.sam3), ("memoir", args.memoir)):
-            m = load_mask(pred, stem, (h, w), args.obj)
-            writers[s].stdin.write(overlay(img, m, args.alpha).tobytes())
+        canvas[:, :w] = overlay(img, load_mask(args.sam3, stem, (h, w), args.obj), args.alpha)
+        canvas[:, w + GAP:] = overlay(img, load_mask(args.memoir, stem, (h, w), args.obj), args.alpha)
+        writer.stdin.write(canvas.tobytes())
         if n % 100 == 0:
             print(f"\r{n + 1}/{len(idx)} frames", end="", flush=True)
-    for wr in writers.values():
-        wr.stdin.close()
-        wr.wait()
-    print(f"\rwrote {len(idx)} frames at {out_fps:g} fps: " + ", ".join(paths.values()))
+    writer.stdin.close()
+    writer.wait()
+    print(f"\rwrote {len(idx)} frames at {out_fps:g} fps, {2 * w + GAP}x{h}: {path}")
 
     # clips.js entry, times converted to the exported video's own clock
     t0 = idx[0] / args.fps

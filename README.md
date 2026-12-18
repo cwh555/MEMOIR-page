@@ -14,7 +14,7 @@ static/css/style.css       styles (palette from the paper's figures)
 static/js/clips.js         list of video clips for the "Video results" player  <- edit this
 static/js/main.js          video player, charts, lightbox, BibTeX copy
 static/images/             figures (cropped from the paper PDF; replace with the source exports for sharper images)
-static/videos/             <id>_sam3.mp4 and <id>_memoir.mp4 per clip
+static/videos/             <id>.mp4 per clip (SAM 3 left, SAM 3 + MEMOIR right)
 tools/render_comparison.py renders a clip's two videos from the evaluator's prediction PNGs
 .nojekyll                  serve files as they are (no Jekyll processing)
 ```
@@ -34,14 +34,14 @@ If you use a local server instead, pick one that supports HTTP Range requests
 | `static/images/sgm.jpg` | Fig. 4, structured graph memory | cropped from PDF |
 | `static/images/retrieval.jpg` | Fig. 5, QCGR at reappearance (LVOSv2) | cropped from PDF |
 | `static/images/qualitative.jpg` | Fig. 8, long disappearance | cropped from PDF |
-| `static/videos/<id>_{sam3,memoir}.mp4` | comparison videos, one pair per clip in `clips.js` | **to add**, see `tools/VIDEOS.md` |
+| `static/videos/<id>.mp4` | side-by-side comparison video, one per clip in `clips.js` | done, see `tools/VIDEOS.md` |
 
 A missing image or video shows a placeholder naming the expected path.
 
 ### Videos
 
-Per clip, two MP4 files with the same length, frame rate and resolution:
-H.264, `yuv420p`, no audio, `+faststart`, a keyframe every 0.5 s at fixed positions (`-g`, `-sc_threshold 0`; both videos of a pair must share the structure for smooth synced seeking), about 854 px wide, ideally under 10 MB each
+Per clip, one MP4 file:
+H.264, `yuv420p`, no audio, `+faststart`, one video per clip with both results side by side (SAM 3 left, SAM 3 + MEMOIR right, a 12 px strip in the page colour between them; `GAP` in `tools/render_comparison.py` and `static/js/main.js` must match), panels 800 px wide (landscape) or 540 px (portrait), a keyframe every 1 s at fixed positions, ideally under 10 MB each. A single video keeps the two results in sync by construction; the "SAM 3" and "MEMOIR" layouts crop it
 (trim long videos or speed them up). `tools/render_comparison.py` produces exactly this from the frame
 folder and the two prediction folders, and prints the matching `clips.js` entry:
 

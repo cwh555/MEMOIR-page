@@ -2,7 +2,7 @@
  * Clips shown in the "Video results" player. Edit this list to add, remove or reorder videos.
  *
  * Per clip:
- *   id        short name, also the file stem: static/videos/<id>_sam3.mp4 and <id>_memoir.mp4
+ *   id        short name, also the file stem: static/videos/<id>.mp4 (SAM 3 left, SAM 3 + MEMOIR right)
  *   title     card title
  *   desc      one sentence under the title (optional)
  *   dataset   benchmark + split, shown as a chip
@@ -11,7 +11,7 @@
  *             in the time of the video FILE
  *   marks     frames to flag on the timeline: { t: seconds, sam3: per-frame J, memoir: per-frame J }
  *   speed     playback speed-up of the exported video (default 1); the card shows real-time absence
- *   sam3, memoir   override the video paths if they do not follow the <id>_sam3 / <id>_memoir pattern
+ *   src       override the video path if it does not follow the <id>.mp4 pattern
  *
  * The two videos of a clip must have the same length and frame rate; they are played in lock-step.
  *

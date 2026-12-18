@@ -37,7 +37,7 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 a { color: var(--blue); }
-img { max-width: 100%; display: block; }
+img { max-width: 100%; height: auto; display: block; }
 h2 { font: 700 1.9rem/1.2 "Source Serif 4", Georgia, serif; margin: 0 0 1rem; letter-spacing: -.01em; }
 h3 { font-size: 1.08rem; margin: 0 0 .5rem; }
 .container { max-width: 1160px; margin: 0 auto; padding: 0 24px; }
@@ -164,13 +164,28 @@ figcaption { color: var(--ink-2); font-size: .93rem; margin-top: 12px; line-heig
 .chip { padding: 1px 8px; border-radius: 999px; background: var(--paper); border: 1px solid var(--line); font-family: "JetBrains Mono", monospace; white-space: nowrap; }
 .chip.j b { color: var(--ink); }
 
-.player { position: relative; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.player[data-layout="sam3"], .player[data-layout="memoir"] { grid-template-columns: 1fr; }
-.player[data-layout="sam3"] .pane[data-side="memoir"], .player[data-layout="memoir"] .pane[data-side="sam3"] { display: none; }
-.pane { position: relative; border-radius: 12px; overflow: hidden; background: #1d2024; aspect-ratio: 16 / 9; box-shadow: var(--shadow); border: 3px solid transparent; }
-.pane[data-side="sam3"] { border-color: var(--green); }
-.pane[data-side="memoir"] { border-color: var(--orange); }
-.pane video { width: 100%; height: 100%; object-fit: contain; display: block; background: #1d2024; }
+/* One video holds both panels: [SAM 3 | gap | MEMOIR]. JS sets --ar-full, --ar-one (aspect ratios of the whole
+   video and of one panel), --k (video width in panel widths), --pfrac (one panel / video width) and --off (left
+   edge of the MEMOIR panel / video width). Single-panel layouts crop the same video, so nothing is reloaded. */
+.player { --ar-full: 2.2; --ar-one: 1; --k: 2.03; --pfrac: .4926; --off: .5074; position: relative; }
+.stage {
+  position: relative; overflow: hidden; margin: 0 auto;
+  aspect-ratio: var(--ar-full); width: min(100%, calc(74vh * var(--ar-full)));
+}
+.stage video { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: block; background: var(--paper); }
+.player[data-layout="sam3"] .stage, .player[data-layout="memoir"] .stage {
+  aspect-ratio: var(--ar-one); width: min(100%, calc(74vh * var(--ar-one)));
+}
+.player[data-layout="sam3"] .stage video { width: calc(100% * var(--k)); }
+.player[data-layout="memoir"] .stage video { width: calc(100% * var(--k)); left: calc(-100% * var(--k) * var(--off)); }
+.half {
+  position: absolute; top: 0; bottom: 0; z-index: 1; border-radius: 12px; border: 3px solid transparent; pointer-events: none;
+  box-shadow: 0 0 0 6px var(--paper);    /* masks the video's square corners outside the rounded frame */
+}
+.half[data-side="sam3"] { left: 0; width: calc(100% * var(--pfrac)); border-color: var(--green); }
+.half[data-side="memoir"] { left: calc(100% * var(--off)); width: calc(100% * var(--pfrac)); border-color: var(--orange); }
+.player[data-layout="sam3"] .half[data-side="sam3"], .player[data-layout="memoir"] .half[data-side="memoir"] { left: 0; width: 100%; }
+.player[data-layout="sam3"] .half[data-side="memoir"], .player[data-layout="memoir"] .half[data-side="sam3"] { display: none; }
 .pane-tag { position: absolute; left: 10px; top: 10px; z-index: 2; padding: 2px 10px; border-radius: 999px; font-size: .8rem; font-weight: 700; color: #fff; }
 .pane-tag.sam3 { background: var(--green-d); }
 .pane-tag.memoir { background: var(--orange-d); }
@@ -180,7 +195,8 @@ figcaption { color: var(--ink-2); font-size: .93rem; margin-top: 12px; line-heig
 .pane-score .bad { color: #b3261e; }
 .pane-score .mid { color: #8a5a00; }
 .pane-missing { position: absolute; inset: 0; display: none; white-space: pre-line; place-items: center; padding: 24px; text-align: center; color: #c9cdd3; font: 500 .85rem/1.5 "JetBrains Mono", monospace; background: repeating-linear-gradient(135deg, #24282d 0 12px, #2a2e34 12px 24px); }
-.pane.missing .pane-missing { display: grid; }
+.stage.missing { aspect-ratio: 16 / 9; }
+.stage.missing .pane-missing { display: grid; z-index: 2; border-radius: 12px; }
 .player-status { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 3; padding: 4px 14px; border-radius: 999px; font-size: .85rem; font-weight: 700; color: #fff; background: rgba(35, 39, 45, .88); pointer-events: none; opacity: 0; transition: opacity .2s; white-space: nowrap; }
 .player-status.show { opacity: 1; }
 .player-status.back { background: var(--orange-d); }
@@ -197,7 +213,7 @@ figcaption { color: var(--ink-2); font-size: .93rem; margin-top: 12px; line-heig
 .timeline:focus-visible .tl-track { box-shadow: 0 0 0 3px rgba(248, 179, 132, .7); }
 .tl-track, .tl-fill { position: absolute; left: 0; top: 11px; height: 8px; border-radius: 999px; }
 .tl-track { right: 0; background: #e8e2d8; }
-.tl-fill { background: var(--orange); width: 0; }
+.tl-fill { background: var(--orange); width: 100%; transform: scaleX(0); transform-origin: left center; will-change: transform; }
 .tl-bands { position: absolute; inset: 0; pointer-events: none; }
 .tl-band { position: absolute; top: 7px; height: 16px; border-radius: 4px; border: 1px solid #b9b2a6; background: repeating-linear-gradient(135deg, rgba(120, 112, 100, .45) 0 3px, rgba(255, 255, 255, .55) 3px 7px); }
 .tl-marks { position: absolute; inset: 0; pointer-events: none; }
@@ -293,7 +309,6 @@ td sup { color: var(--ink-3); }
 }
 @media (max-width: 640px) {
   .steps { grid-template-columns: 1fr; }
-  .player { grid-template-columns: 1fr; }
   .figure.framed { padding: 8px; }
 }
 @media (prefers-reduced-motion: reduce) {
