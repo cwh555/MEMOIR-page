@@ -12,18 +12,22 @@ root of `main`.
 index.html                 the page
 static/css/style.css       styles (palette from the paper's figures)
 static/js/clips.js         list of video clips for the "Video results" player  <- edit this
-static/js/main.js          video player, charts, lightbox, BibTeX copy
+static/js/main.js          method carousel, video player, charts, lightbox, BibTeX copy
+static/js/sgm/, static/css/sgm.css   "Inside the memory": 3D replay of MEMOIR's graph memory (ES modules, lazy-loaded)
+static/js/vendor/          three.js r170 and OrbitControls (MIT, see three.LICENSE)
+static/data/sgm/, static/images/sgm/   trace data and frame thumbnails for that section (tools/trace/export_web.py)
 static/images/             figures (cropped from the paper PDF; replace with the source exports for sharper images)
 static/videos/             <id>.mp4 per clip (SAM 3 left, SAM 3 + MEMOIR right)
-tools/render_comparison.py renders a clip's two videos from the evaluator's prediction PNGs
+tools/render_comparison.py renders a clip's side-by-side video from the evaluator's prediction PNGs
+tools/trace/               records one MEMOIR run (SLURM GPU job) and exports it for "Inside the memory"
 .nojekyll                  serve files as they are (no Jekyll processing)
 ```
 
 ## Preview locally
 
-Open `index.html` in a browser. Everything works from `file://`, including video seeking.
-If you use a local server instead, pick one that supports HTTP Range requests
-(for example `npx http-server`). Python's `http.server` does not, so videos will not seek with it.
+Serve the folder with a local server that supports HTTP Range requests, for example `npx http-server`
+(Python's `http.server` does not, so videos will not seek with it). Opening `index.html` from `file://`
+works for everything except "Inside the memory", whose ES modules and data files need a server.
 
 ## Assets
 
@@ -33,7 +37,6 @@ If you use a local server instead, pick one that supports HTTP Range requests
 | `static/images/overview.jpg` | Fig. 2, method overview | cropped from PDF |
 | `static/images/sgm.jpg` | Fig. 4, structured graph memory | cropped from PDF |
 | `static/images/retrieval.jpg` | Fig. 5, QCGR at reappearance (LVOSv2) | cropped from PDF |
-| `static/images/qualitative.jpg` | Fig. 8, long disappearance | cropped from PDF |
 | `static/videos/<id>.mp4` | side-by-side comparison video, one per clip in `clips.js` | done, see `tools/VIDEOS.md` |
 
 A missing image or video shows a placeholder naming the expected path.
