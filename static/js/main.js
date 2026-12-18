@@ -221,6 +221,9 @@
     if (stalled && !holding && ok.length > 1) {
       holding = true; holdSince = now;
       ok.forEach((s) => vid[s].pause());
+      // both are waiting anyway: line the other video up now (cheap with 0.5 s keyframes), not on resume
+      const tm = m.currentTime;
+      ok.forEach((s) => { if (vid[s] !== m && Math.abs(vid[s].currentTime - tm) > 1 / 30) setTime(vid[s], tm); });
       return;
     }
     if (holding && (!stalled || now - holdSince > 4000)) {   // resume (the timeout guards against a stuck video)
