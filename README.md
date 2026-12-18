@@ -1,0 +1,69 @@
+# MEMOIR project page
+
+Project page for **MEMOIR: Region-Level Graph Memory for Long-Term Video Object Segmentation** (ICLR 2027).
+Code: <https://github.com/cwh555/MEMOIR>.
+
+A static site with no build step: plain HTML, CSS and JavaScript, served by GitHub Pages from the
+root of `main`.
+
+## Layout
+
+```text
+index.html                 the page
+static/css/style.css       styles (palette from the paper's figures)
+static/js/clips.js         list of video clips for the "Video results" player  <- edit this
+static/js/main.js          video player, charts, lightbox, BibTeX copy
+static/images/             figures (cropped from the paper PDF; replace with the source exports for sharper images)
+static/videos/             <id>_sam3.mp4 and <id>_memoir.mp4 per clip
+tools/render_comparison.py renders a clip's two videos from the evaluator's prediction PNGs
+.nojekyll                  serve files as they are (no Jekyll processing)
+```
+
+## Preview locally
+
+Open `index.html` in a browser. Everything works from `file://`, including video seeking.
+If you use a local server instead, pick one that supports HTTP Range requests
+(for example `npx http-server`). Python's `http.server` does not, so videos will not seek with it.
+
+## Assets
+
+| File | Content | Status |
+|---|---|---|
+| `static/images/teaser.jpg` | Fig. 1, MEMOIR vs. SAM 3 at reappearance | cropped from PDF |
+| `static/images/overview.jpg` | Fig. 2, method overview | cropped from PDF |
+| `static/images/sgm.jpg` | Fig. 4, structured graph memory | cropped from PDF |
+| `static/images/retrieval.jpg` | Fig. 5, QCGR at reappearance (LVOSv2) | cropped from PDF |
+| `static/images/qualitative.jpg` | Fig. 8, long disappearance | cropped from PDF |
+| `static/videos/<id>_{sam3,memoir}.mp4` | comparison videos, one pair per clip in `clips.js` | **to add** |
+
+A missing image or video shows a placeholder naming the expected path.
+
+### Videos
+
+Per clip, two MP4 files with the same length, frame rate and resolution:
+H.264, `yuv420p`, no audio, `+faststart`, about 854 px wide, ideally under 10 MB each
+(trim long videos or speed them up). `tools/render_comparison.py` produces exactly this from the frame
+folder and the two prediction folders, and prints the matching `clips.js` entry:
+
+```bash
+pip install numpy pillow imageio-ffmpeg
+python tools/render_comparison.py --id lvos-garage \
+    --frames <LVOSv2>/valid/JPEGImages/<video> \
+    --sam3   <sam3 run>/<video> --memoir <memoir run>/<video> \
+    --fps 6 --start 60 --end 130 --speed 2 \
+    --absent 72.8-114.2 --mark 124.7:0.00:0.88
+```
+
+Times in `clips.js` (`absent`, `marks`, `duration`) are in the exported video's own clock; the script converts them.
+
+## Before publishing
+
+Search `index.html` and `static/js/clips.js` for `TODO`: authors, affiliations, paper link, BibTeX, and
+the dataset names / times of the clips.
+
+## Deploy
+
+GitHub repository *Settings → Pages → Build and deployment*: Source **Deploy from a branch**,
+branch **main**, folder **/ (root)**. The page is then served at `https://<user>.github.io/MEMOIR-page/`.
+
+Page layout inspired by the [Nerfies](https://github.com/nerfies/nerfies.github.io) project page.
