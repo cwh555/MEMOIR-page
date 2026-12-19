@@ -1,91 +1,61 @@
-# MEMOIR project page
+# MEMOIR: Region-Level Graph Memory for Long-Term Video Object Segmentation
 
-Project page for **MEMOIR: Region-Level Graph Memory for Long-Term Video Object Segmentation** (ICLR 2027).
-Code: <https://github.com/cwh555/MEMOIR>.
+**Project page: <https://cwh555.github.io/MEMOIR-page/>**
 
-A static site with no build step: plain HTML, CSS and JavaScript, served by GitHub Pages from the
-root of `main`.
+Wu Hsueh Chen<sup>1</sup>, Bor-Jiun Lin<sup>1</sup>, Chien-Yao Wang<sup>2</sup>, Chun-Yi Lee<sup>1</sup>
+<br><sup>1</sup>National Taiwan University, <sup>2</sup>Institute of Information Science, Academia Sinica
+<br>ICLR 2027 · Code: <https://github.com/cwh555/MEMOIR>
 
-## Layout
+This repository holds the project page. The method itself lives in the
+[code repository](https://github.com/cwh555/MEMOIR).
 
-Page order: title and teaser, Abstract, Video results, How it works, Inside the memory, Results, BibTeX. Layout rule:
-every figure and the controls that drive it fit one screen at 1366x657 and at 390x664; on phones the method steps
-become a row of chips, the player legend, Proposition 1 and the rest of the abstract open on request.
+## In short
 
-```text
-index.html                 the page
-static/css/style.css       styles (palette from the paper's figures)
-static/js/clips.js         list of video clips for the "Video results" player  <- edit this
-static/js/main.js          hero loop, method carousel (with the region-node, reachability and memory panels), video
-                           player, result deck (one chart card at a time), charts and tables, glossary popovers
-                           (<span class="gl" data-gl="KEY">), lightbox, BibTeX copy
-static/js/clip_scores.js   per-frame J of each clip from the masks it shows (tools/make_clip_scores.py): live score,
-                           J strip and out-of-view spans in the player
-static/js/memory_curve.js  memory over the longest LVOSv2 video, paper Fig. 3 (tools/make_memory_curve.py)
-static/js/granularity.js   one frame cut into frame / grid / region nodes, "Why region nodes?" (tools/make_granularity.py)
-static/js/sgm/, static/css/sgm.css   "Inside the memory": 3D replay of MEMOIR's graph memory (ES modules, lazy-loaded)
-static/js/vendor/          three.js r170 and OrbitControls (MIT, see three.LICENSE)
-static/data/sgm/, static/images/sgm/   trace data and frame thumbnails for that section (tools/trace/export_web.py)
-static/images/             figures (cropped from the paper PDF; replace with the source exports for sharper images)
-static/videos/             <id>.mp4 per clip (SAM 3 left, SAM 3 + MEMOIR right); hero.mp4, the 5.5 s loop at the top
-tools/render_comparison.py renders a clip's side-by-side video from the evaluator's prediction PNGs
-tools/trace/               records one MEMOIR run (SLURM GPU job) and exports it for "Inside the memory"
-.nojekyll                  serve files as they are (no Jekyll processing)
-```
+- **Problem.** SAM 3 reads only its first frame and a few recent ones, so a target that stays away long enough is
+  gone from its memory when it returns.
+- **Idea.** MEMOIR keeps SAM 3's own memory tokens as region nodes in a spatio-temporal graph and reads them back
+  only where recent memory fails, within fixed node and token budgets.
+- **Result.** +8.9 reappearance J&F after more than 8 s away, and better than SAM 3 on all four reappearance splits.
+  No training; the base model is unchanged.
 
-## Preview locally
+## What is on the page
 
-Serve the folder with a local server that supports HTTP Range requests, for example `npx http-server`
-(Python's `http.server` does not, so videos will not seek with it). Opening `index.html` from `file://`
-works for everything except "Inside the memory", whose ES modules and data files need a server.
+- **Video results**: SAM 3 and SAM 3 + MEMOIR side by side on the same videos, with the per-frame score and the
+  spans where the target is out of view.
+- **How it works**: the three parts of MEMOIR (store regions, route-retrieve-read, keep it bounded), with
+  interactive panels on why regions make better memory nodes, what each method can still reach after a long
+  absence, and how memory stays bounded on the longest LVOSv2 video.
+- **Inside the memory**: a 3D replay of MEMOIR's graph memory, recorded while it tracked the dancer of the paper's
+  Fig. 1. Play it, scrub to any frame, or follow the guided tour through the moment she returns.
+- **Results**: benchmark tables and charts, including ablations and other long-term memory designs on SAM 3.
 
-## Assets
+The page works in current desktop and mobile browsers; the 3D replay needs WebGL.
 
-| File | Content | Status |
-|---|---|---|
-| `static/images/teaser.jpg` | Fig. 1, MEMOIR vs. SAM 3 at reappearance, the figure at the top | cropped from PDF |
-| `static/videos/hero.mp4`, `static/images/hero-poster.jpg` | small loop of the same return beside the TL;DR, cut from `sav-030268.mp4` | see `tools/VIDEOS.md` |
-| `static/images/og.jpg` | 1200×630 link preview (title over the hero frame) | generated |
-| `static/images/granularity.jpg` | frame 72 of SA-V `sav_030268` with the tracked mask | `tools/make_granularity.py` |
-| `static/images/overview.jpg` | Fig. 2, method overview | cropped from PDF |
-| `static/images/sgm.jpg` | Fig. 4, structured graph memory | cropped from PDF |
-| `static/images/retrieval.jpg` | Fig. 5, QCGR at reappearance (LVOSv2) | cropped from PDF |
-| `static/videos/<id>.mp4` | side-by-side comparison video, one per clip in `clips.js` | done, see `tools/VIDEOS.md` |
+## Viewing it offline
 
-A missing image or video shows a placeholder naming the expected path.
-
-### Videos
-
-Per clip, one MP4 file:
-H.264, `yuv420p`, no audio, `+faststart`, one video per clip with both results side by side (SAM 3 left, SAM 3 + MEMOIR right, a 12 px strip in the page colour between them; `GAP` in `tools/render_comparison.py` and `static/js/main.js` must match), panels 800 px wide (landscape) or 540 px (portrait), a keyframe every 1 s at fixed positions, bitrate capped at 1.5 Mbit/s (`--maxrate`; noisy SA-V scenes otherwise peak near 4 Mbit/s and stall on slower connections), ideally under 5 MB each. The player downloads a clip completely before playing it. A single video keeps the two results in sync by construction; the "SAM 3" and "MEMOIR" layouts crop it
-(trim long videos or speed them up). `tools/render_comparison.py` produces exactly this from the frame
-folder and the two prediction folders, and prints the matching `clips.js` entry:
+Clone the repository and serve the folder with any static server that supports HTTP range requests, for example:
 
 ```bash
-pip install numpy pillow imageio-ffmpeg
-python tools/render_comparison.py --id lvos-garage \
-    --frames <LVOSv2>/valid/JPEGImages/<video> \
-    --sam3   <sam3 run>/<video> --memoir <memoir run>/<video> \
-    --fps 6 --start 60 --end 130 --speed 2 \
-    --absent 72.8-114.2 --mark 124.7:0.00:0.88
+npx http-server .
 ```
 
-Times in `clips.js` (`absent`, `marks`, `duration`) are in the exported video's own clock; the script converts them.
+then open the address it prints. (Opening `index.html` directly works too, except for the 3D replay.)
 
-## Before publishing
+## Citation
 
-Search `index.html` and `static/js/clips.js` for `TODO`: authors, affiliations, paper link, BibTeX, and
-the dataset names / times of the clips.
+```bibtex
+@inproceedings{chen2027memoir,
+  title     = {{MEMOIR}: Region-Level Graph Memory for Long-Term Video Object Segmentation},
+  author    = {Chen, Wu Hsueh and Lin, Bor-Jiun and Wang, Chien-Yao and Lee, Chun-Yi},
+  booktitle = {International Conference on Learning Representations (ICLR)},
+  year      = {2027}
+}
+```
 
-## Deploy
+## Acknowledgements
 
-GitHub repository *Settings → Pages → Build and deployment*: Source **Deploy from a branch**,
-branch **main**, folder **/ (root)**. The page is then served at `https://<user>.github.io/MEMOIR-page/`.
+Video frames come from the SA-V and LVOSv2 benchmarks and are shown for research purposes. The 3D replay uses
+[three.js](https://threejs.org/) (MIT). Page layout inspired by the
+[Nerfies](https://github.com/nerfies/nerfies.github.io) project page.
 
-Page layout inspired by the [Nerfies](https://github.com/nerfies/nerfies.github.io) project page.
-
-## Cache busting
-
-GitHub Pages lets browsers cache files for 10 minutes. `index.html` loads the CSS and JS with a `?v=<timestamp>`
-suffix; bump it whenever those files change (e.g. `sed -i -E 's/\?v=[0-9]+/?v='$(date +%Y%m%d%H%M)'/g' index.html`)
-so visitors get the new files immediately. A hard reload (Cmd+Shift+R) also bypasses the cache.
+Maintaining the page (adding videos, regenerating data, cache busting): see [tools/README.md](tools/README.md).
