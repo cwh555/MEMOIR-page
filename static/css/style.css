@@ -167,8 +167,9 @@ figcaption { color: var(--ink-2); font-size: .93rem; margin-top: 12px; line-heig
 /* evidence for the step above: indented, with a hollow marker instead of a number */
 .step.sub { width: auto; margin-left: 20px; padding: 10px 14px; }
 .step.sub h3 { font-size: .95rem; flex-wrap: nowrap; white-space: nowrap; }
-.step.sub .step-num { width: 14px; height: 14px; margin: 0 7px; background: #fff; border: 3px solid var(--green); }
-.step.sub[aria-selected="true"] .step-num { background: #fff; border-color: var(--orange); }
+.step.sub .step-num { width: auto; min-width: 28px; height: 22px; padding: 0 6px; border-radius: 999px; font-size: .74rem; color: var(--green-d); background: #fff; border: 2px solid var(--green); }
+.step.sub[aria-selected="true"] .step-num { background: #fff; color: var(--orange-d); border-color: var(--orange); }
+.step-num.ov { width: 12px; height: 12px; margin: 0 8px; }
 .step {
   padding: 13px 16px; border: 1px solid var(--line); border-radius: var(--radius); background: #fff;
   font: inherit; color: inherit; text-align: left; cursor: pointer; width: 100%;
@@ -253,11 +254,10 @@ figcaption { color: var(--ink-2); font-size: .93rem; margin-top: 12px; line-heig
 .stat-l { font-size: .86rem; color: var(--ink-2); line-height: 1.35; }
 .stat:not(.muted) .stat-v { color: var(--orange-d); }
 .stat.muted .stat-v { color: var(--ink-3); }
-.stat-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin: 8px 0 36px; }
+.stat-row { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px; margin: 8px 0 10px; }
+.stat-note { margin: 0 0 30px; font-size: .84rem; color: var(--ink-3); text-wrap: pretty; }
 .table-note { text-wrap: pretty; }
-@media (min-width: 981px) {   /* four tiles in a row: every label on one line, sized to the narrowest tile */
-  .stat-row .stat-l { white-space: nowrap; font-size: min(.83rem, 1.1vw); }
-}
+@media (min-width: 981px) { .stat-row .stat-l { font-size: .84rem; } }
 
 /* ---------- video demo ---------- */
 .demo-band { background: linear-gradient(180deg, var(--paper), #fdfcfa); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 56px 0 52px; margin-top: 56px; }
@@ -333,7 +333,8 @@ figcaption { color: var(--ink-2); font-size: .93rem; margin-top: 12px; line-heig
 .hero-state:empty { display: none; }
 .hero-state.back { background: var(--orange-d); }
 /* glossary: terms with a definition popover (static/js/main.js, "GLOSSARY") */
-.gl { text-decoration: underline dotted var(--ink-3); text-decoration-thickness: 1px; text-underline-offset: 3px; cursor: help; }
+.gl { text-decoration: underline dotted var(--orange); text-decoration-thickness: 2px; text-underline-offset: 3px; cursor: help; border-radius: 3px; }
+.gl:hover, .gl:focus-visible { background: var(--peach); outline: none; }
 .step .abbr.gl { text-decoration: none; }
 .linkish { border: 0; background: none; padding: 0; font: inherit; color: var(--orange-d); text-decoration: underline; text-underline-offset: 2px; cursor: zoom-in; }
 .pane-tag { position: absolute; left: 10px; top: 10px; z-index: 2; padding: 2px 10px; border-radius: 999px; font-size: .8rem; font-weight: 700; color: #fff; }
@@ -508,6 +509,7 @@ table.results tr.group td:first-child { position: static; background: #fcfbf8; b
 }
 @media (max-width: 980px) {
   .stat-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stat-row .stat:last-child { grid-column: 1 / -1; }
   .strip-btn { display: none; }
   /* How it works: the step list becomes a row of chips above the figure, the open step's text below them */
   .mcar { display: flex; flex-direction: column; gap: 8px; }
@@ -520,7 +522,8 @@ table.results tr.group td:first-child { position: static; background: #fcfbf8; b
   .step-head { gap: 7px; }
   .step-head h3, .step.sub h3 { font-size: .88rem; white-space: nowrap; flex-wrap: nowrap; }
   .step-num { width: 22px; height: 22px; font-size: .74rem; }
-  .step.sub .step-num { width: 12px; height: 12px; margin: 0 4px; border-width: 2.5px; }
+  .step.sub .step-num { min-width: 0; width: auto; height: 20px; margin: 0; padding: 0 5px; font-size: .7rem; border-width: 2px; }
+  .step-num.ov { width: 10px; height: 10px; margin: 0 6px; }
   .mcar-dots { display: none; }
   .mcar-desc { display: block; margin: 0 0 4px; font-size: .93rem; line-height: 1.5; color: var(--ink-2); }
   .mcar-desc p { margin: 0 0 4px; }
@@ -576,4 +579,61 @@ table.results tr.group td:first-child { position: static; background: #fcfbf8; b
   .mcar-view, .mcar-slide { transition: none; }
   html { scroll-behavior: auto; }
   * { transition: none !important; }
+}
+
+/* ---------- section nav: slides in while scrolling up, out of the way while reading down ---------- */
+.topnav { position: fixed; top: 0; left: 0; right: 0; z-index: 40; background: rgba(251, 249, 245, .94); border-bottom: 1px solid var(--line);
+  backdrop-filter: blur(6px); transform: translateY(-105%); transition: transform .22s ease; }
+.topnav.show, .topnav:focus-within { transform: none; }
+.topnav-in { max-width: 1120px; margin: 0 auto; padding: 0 16px; display: flex; align-items: center; gap: 4px; height: 44px; overflow-x: auto; scrollbar-width: none; }
+.topnav-in::-webkit-scrollbar { display: none; }
+.topnav a { flex: none; padding: 7px 12px; border-radius: 999px; color: var(--ink-2); text-decoration: none; font-weight: 600; font-size: .9rem; white-space: nowrap; }
+.topnav a:hover { color: var(--orange-d); }
+.topnav a.on { background: var(--ink); color: #fff; }
+.topnav .tn-brand { font: 700 1.05rem "Source Serif 4", Georgia, serif; color: var(--orange-d); margin-right: auto; padding-left: 0; }
+@media (max-width: 640px) {
+  .topnav-in { padding: 0 8px; gap: 0; height: 44px; }
+  .topnav a { padding: 7px 9px; font-size: .86rem; min-height: 30px; }
+  .topnav .tn-brand { font-size: .95rem; margin-right: 4px; }
+}
+
+/* hero: buttons that are not available yet */
+.btn.soon, .btn.soon:hover { background: rgba(255, 255, 255, .6); color: var(--ink-3); border-color: var(--line-2); cursor: default; transform: none; }
+.btn.soon small { font-size: .72rem; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+.hero-start { grid-area: 2 / 2; margin: 6px 0 0; font-size: .84rem; color: var(--ink-2); }
+@media (max-width: 1120px) { .hero-start { grid-area: auto; } }
+.method-next { margin: 18px 0 0; font-size: .95rem; color: var(--ink-2); }
+.method-next a, .hero-start a { font-weight: 600; }
+
+/* glossary list under "How it works" */
+.glossary { max-width: 760px; margin: -6px auto 18px; font-size: .9rem; }
+.glossary > summary { cursor: pointer; text-align: center; color: var(--orange-d); font-weight: 600; list-style-position: inside; }
+.glossary dl { margin: 10px 0 0; padding: 12px 16px; border: 1px solid var(--line); border-radius: 12px; background: #fff; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; }
+.glossary dt { font-weight: 700; color: var(--ink); }
+.glossary dd { margin: 0; color: var(--ink-2); }
+@media (max-width: 640px) { .glossary dl { grid-template-columns: minmax(0, 1fr); gap: 2px; } .glossary dd { margin-bottom: 8px; } }
+
+/* results table: separate borders, so the sticky method column keeps its row lines while the table scrolls */
+table.results { border-collapse: separate; border-spacing: 0; }
+
+/* lightbox close */
+.lb-close { position: fixed; top: 12px; right: 12px; z-index: 51; width: 44px; height: 44px; border-radius: 50%; border: 0; background: rgba(255, 255, 255, .92); color: var(--ink); font-size: 1.2rem; cursor: pointer; box-shadow: 0 2px 10px rgba(0, 0, 0, .25); }
+
+/* phones: player controls get a 44 px hit area without growing (the extra area is an invisible halo) */
+@media (pointer: coarse) {
+  .controls .seg button, .transport .icon, #btn-jump, #btn-inside, .switch, .table-toggle, .seg button, .deck-tabs button, .abs-more, .zoom-hint, .mcar .step { position: relative; }
+  .controls .seg button::after, .transport .icon::after, #btn-jump::after, #btn-inside::after, .seg button::after, .deck-tabs button::after, .table-toggle::after, .abs-more::after {
+    content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 44px; transform: translateY(-50%); }
+  .timeline { touch-action: pan-y; }
+}
+
+/* wide but short windows (laptops): a tighter header, so the whole teaser (both rows) is on the first screen */
+@media (min-width: 981px) and (max-height: 800px) {
+  .hero { padding: 20px 0 16px; }
+  .title { margin-top: 6px; font-size: 3.3rem; }
+  .subtitle { margin: 6px 0 2px; }
+  .subtitle br { display: none; }
+  .expansion { margin-bottom: 10px; }
+  .affil { margin-bottom: 12px; }
+  main > section:first-child { padding-top: 16px; }
 }

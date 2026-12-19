@@ -20,38 +20,46 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Source+Sans+3:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Source+Serif+4:opsz,wght@8..60,600;8..60,700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="static/css/style.css?v=202612191900">
+<link rel="stylesheet" href="static/css/style.css?v=202612192200">
 <link rel="stylesheet" href="static/css/sgm.css?v=202612192000">
 </head>
 <body>
 
-<header class="hero">
+<header class="hero" id="top">
   <div class="container narrow center">
     <div class="venue-pill">ICLR 2027</div>
     <h1 class="title"><span class="brand">MEMOIR</span></h1>
-    <p class="subtitle">Region-Level Graph Memory for<br>Long-Term Video Object Segmentation</p>
+    <p class="subtitle">Region-Level Graph Memory for <br>Long-Term Video Object Segmentation</p>
     <p class="expansion"><b>M</b>emory with <b>E</b>vidence <b>M</b>odeled <b>O</b>n <b>I</b>nterconnected <b>R</b>egions</p>
     <p class="authors">
       <span>Wu Hsueh Chen<sup>1</sup></span><span>Bor-Jiun Lin<sup>1</sup></span><span>Chien-Yao Wang<sup>2</sup></span><span>Chun-Yi Lee<sup>1</sup></span>
     </p>
     <p class="affil"><span><sup>1</sup>National Taiwan University</span><span><sup>2</sup>Institute of Information Science, Academia Sinica</span></p>
     <nav class="buttons">
-      <!-- Paper link not available yet: add href="..." target="_blank" rel="noopener" here. -->
-      <a class="btn">
+      <!-- Paper / Code not public yet: when they are, remove class "soon", aria-disabled and the <small>, and add
+           href="..." target="_blank" rel="noopener". -->
+      <a class="btn soon" aria-disabled="true" title="Available soon">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 2h9l5 5v15H6z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M14 2v6h6M9 13h8M9 17h8" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
-        Paper</a>
-      <a class="btn" href="https://github.com/cwh555/MEMOIR" target="_blank" rel="noopener">
+        Paper <small>soon</small></a>
+      <a class="btn soon" aria-disabled="true" title="Available soon">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.04 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.58.23 2.75.11 3.04.74.81 1.19 1.83 1.19 3.09 0 4.41-2.69 5.38-5.26 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5z"/></svg>
-        Code</a>
+        Code <small>soon</small></a>
       <a class="btn ghost" href="#videos">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M10 9.2v5.6l4.6-2.8z" fill="currentColor"/></svg>
         Video results</a>
-      <a class="btn feature" href="#sgm-viz">
+      <a class="btn feature" href="#sgm-viz" data-sgm-tour>
         <svg viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.6"><path d="M6 7l6-3 6 4M6 7l1 9 5 4 6-4V8M12 4v7l6-3M12 11l-5 5M12 11v9"/></g><g fill="currentColor"><circle cx="6" cy="7" r="2"/><circle cx="12" cy="4" r="2"/><circle cx="18" cy="8" r="2"/><circle cx="12" cy="11" r="2"/><circle cx="7" cy="16" r="2"/><circle cx="12" cy="20" r="2"/><circle cx="18" cy="16" r="2"/></g></svg>
-        <span class="l-long">Graph memory in 3D</span><span class="l-short">Memory in 3D</span></a>
+        <span class="l-long">Guided tour in 3D</span><span class="l-short">3D tour</span></a>
     </nav>
   </div>
 </header>
+
+<nav class="topnav" id="topnav" aria-label="Sections">
+  <div class="topnav-in">
+    <a class="tn-brand" href="#top">MEMOIR</a>
+    <a href="#videos">Videos</a><a href="#method"><span class="l-long">How it works</span><span class="l-short">Method</span></a><a href="#sgm-viz"><span class="l-long">Inside the memory</span><span class="l-short">3D</span></a><a href="#results">Results</a><a href="#bibtex"><span class="l-long">BibTeX</span><span class="l-short">Cite</span></a>
+  </div>
+</nav>
 
 <main>
 
@@ -83,11 +91,13 @@
           long enough is gone from its memory when it returns.</li>
         <li><b>Idea.</b> Keep SAM&nbsp;3's own memory tokens as <b>region nodes in a graph</b>; read them back only
           where recent memory fails, within fixed budgets.</li>
-        <li><b>Result.</b> <b>+8.9</b> reappearance <i>J</i>&amp;<i>F</i> after more than 8&nbsp;s away, and better on
-          all four reappearance splits. No training; the base model is unchanged.</li>
+        <li><b>Result.</b> <b>+8.9</b> reappearance <i>J</i>&amp;<i>F</i> after more than 8&nbsp;s away (SA-V and LVOSv2), and
+          better on all four reappearance splits. No training; the base model is unchanged.</li>
       </ul>
     </div>
     <p class="hero-cap">The same return as video. <a href="#videos">More videos ↓</a></p>
+    <p class="hero-start">New here? <a href="#sgm-viz" data-sgm-tour>Take the 3D guided tour</a> or start with
+      <a href="#method">How it works</a>.</p>
   </div>
 </section>
 
@@ -128,7 +138,7 @@
               <div class="pane-score" data-score="sam3"></div>
             </div>
             <div class="half" data-side="memoir">
-              <div class="pane-tag memoir">SAM 3 + MEMOIR</div>
+              <div class="pane-tag memoir"><span class="l-long">SAM 3 + </span>MEMOIR</div>
               <div class="pane-score" data-score="memoir"></div>
             </div>
             <div class="pane-missing"></div>
@@ -199,6 +209,7 @@
   <h2 class="center">How it works</h2>
   <p class="center lead">MEMOIR replaces only the memory payload that the frozen tracker's memory attention reads.
     The image encoder, memory attention, mask decoder and memory encoder stay exactly as released.</p>
+  <details class="glossary" id="glossary"><summary>Terms used on this page</summary><dl></dl></details>
   <!-- Figure carousel (static/js/main.js, "METHOD CAROUSEL"): one slide per entry of the step list. Wide screens:
        slides left, steps right, both as tall as the tallest slide, so switching never moves the page. The two
        indented entries are evidence for the step above them. -->
@@ -226,7 +237,7 @@
               budget.</figcaption>
           </figure>
           <div class="facts">
-            <div><b>≈15</b><span>regions per frame, grown from the frame's own features by agglomeration (<span class="gl" data-gl="FGAL" tabindex="0">FGAL</span>)</span></div>
+            <div><b>≈15</b><span>regions per frame, grown from the frame's own features by <span class="gl" data-gl="FGAL" tabindex="0">feature-guided agglomeration</span></span></div>
             <div><b>0</b><span>new features or trained parameters: a node keeps the tracker's native tokens and positions</span></div>
             <div><b>0.84%</b><span>of temporal edges join target and background on LVOSv2, vs. 10.1% for random links</span></div>
           </div>
@@ -330,18 +341,18 @@
     </div>
 
     <div class="mcar-dots" role="tablist" aria-label="Method figures">
-      <button type="button" role="tab" data-go="0" aria-label="0. Overview"></button>
+      <button type="button" role="tab" data-go="0" aria-label="Overview"></button>
       <button type="button" role="tab" data-go="1" aria-label="1. Store regions (SGM)"></button>
-      <button type="button" role="tab" data-go="2" aria-label="Why region nodes?"></button>
+      <button type="button" role="tab" data-go="2" aria-label="1.1 Why region nodes?"></button>
       <button type="button" role="tab" data-go="3" aria-label="2. Route, Retrieve, Read (QCGR)"></button>
-      <button type="button" role="tab" data-go="4" aria-label="What stays reachable"></button>
+      <button type="button" role="tab" data-go="4" aria-label="2.1 What stays reachable"></button>
       <button type="button" role="tab" data-go="5" aria-label="3. Keep it bounded (BAM)"></button>
     </div>
     </div>
 
     <div class="steps" role="tablist" aria-label="Method steps">
       <button type="button" class="step" role="tab" data-go="0">
-        <span class="step-head"><span class="step-num">0</span><h3>Overview</h3></span>
+        <span class="step-head"><span class="step-num ov" aria-hidden="true"></span><h3>Overview</h3></span>
         <span class="step-body"><p>The frozen SAM&nbsp;3 tracker runs exactly as released. MEMOIR only changes which memory its memory attention
           reads: <span class="gl" data-gl="SGM">SGM</span> stores it, <span class="gl" data-gl="QCGR">QCGR</span> retrieves it, <span class="gl" data-gl="BAM">BAM</span> keeps it bounded.</p></span>
       </button>
@@ -351,7 +362,7 @@
           keeps its <b>native tokens</b>, linked by spatial, similarity and temporal edges into trajectories.</p></span>
       </button>
       <button type="button" class="step sub" role="tab" data-go="2">
-        <span class="step-head"><span class="step-num"></span><h3>Why region nodes? <span class="abbr">Table 5</span></h3></span>
+        <span class="step-head"><span class="step-num">1.1</span><h3>Why region nodes? <span class="abbr">Table 5</span></h3></span>
         <span class="step-body"><p>A node is the unit that retrieval brings back. A whole frame or a grid cell brings the background along with
           the target; a region keeps them apart.</p><p>Switch the cut, or point at the frame to read any node.</p></span>
       </button>
@@ -362,7 +373,7 @@
           PageRank</b>, and consolidation keeps one representative per redundant trajectory segment.</p></span>
       </button>
       <button type="button" class="step sub" role="tab" data-go="4">
-        <span class="step-head"><span class="step-num"></span><h3>What stays reachable <span class="abbr">Prop. 1</span></h3></span>
+        <span class="step-head"><span class="step-num">2.1</span><h3>What stays reachable <span class="abbr">Prop. 1</span></h3></span>
         <span class="step-body"><p>SAM&nbsp;3 reads the first frame and the <i>K</i>&nbsp;=&nbsp;6 most recent frames where it found the target,
           so after a long absence only views from the exit are left. MEMOIR keeps that memory and adds region nodes from
           every earlier frame.</p><p>Play it, or drag to any frame.</p></span>
@@ -374,6 +385,8 @@
       </button>
     </div>
   </div>
+  <p class="center method-next">See all three at work on one video, step by step:
+    <a href="#sgm-viz" data-sgm-tour>the 3D guided tour ↓</a></p>
 </section>
 
 <section class="container" id="sgm-viz" aria-labelledby="sgm-title">
@@ -477,8 +490,12 @@
     <div class="stat"><span class="stat-v">+2.1</span><span class="stat-l"><i>J</i>&amp;<i>Ḟ</i> on MOSEv2 val over SAM&nbsp;3</span></div>
     <div class="stat"><span class="stat-v">+1.6</span><span class="stat-l"><i>J</i>&amp;<i>F</i> on LVOSv2 val over SAM&nbsp;3</span></div>
     <div class="stat"><span class="stat-v">4 / 4</span><span class="stat-l">reappearance splits improved over SAM&nbsp;3</span></div>
-    <div class="stat"><span class="stat-v">+8.9</span><span class="stat-l">reappearance <i>J</i>&amp;<i>F</i> after &gt;8&nbsp;s absence</span></div>
+    <div class="stat"><span class="stat-v">+8.9</span><span class="stat-l">reappearance <i>J</i>&amp;<i>F</i> after &gt;8&nbsp;s absence (SA-V, LVOSv2)</span></div>
+    <div class="stat"><span class="stat-v">≈1.4&nbsp;GB</span><span class="stat-l">memory on a 2,140-frame video, flat with length (SAM&nbsp;3: 0.72&nbsp;GB)</span></div>
   </div>
+  <p class="note stat-note">The table gives SAM&nbsp;3's published numbers (§); the charts below compare with SAM&nbsp;3
+    reproduced with the official code under the same protocol as MEMOIR (e.g. MOSEv2 60.0 instead of 60.3).
+    Memory: GPU memory beyond weights and frames, the longest LVOSv2 video (<a href="#chart-mem">How it works, step 3</a>).</p>
 
   <div class="table-head">
     <h3>Comparison on seven VOS benchmarks</h3>
@@ -531,7 +548,7 @@
   <p class="note table-note"><b>Bold</b>: best, <u>underline</u>: second best. † reported by SENTRY, ‡ reported in MOSEv2,
     §&nbsp;reported by SAM&nbsp;3.<br>MEMOIR and SAM&nbsp;3 share the identical frozen backbone, so their gap isolates the
     graph memory.</p>
-  <p class="note table-note" id="note-sam21" hidden>The same method on SAM&nbsp;2.1, changing only the FGAL distance threshold
+  <p class="note table-note" id="note-sam21" hidden>The same method on SAM&nbsp;2.1, changing only the <span class="gl" data-gl="FGAL" tabindex="0">FGAL</span> distance threshold
     (τ<sub>g</sub>&nbsp;=&nbsp;1.10): +3.1 on SA-V val, +3.2 on LVOSv2 (the best among SAM&nbsp;2.1-based methods) and +3.3 on
     MOSEv2 over SAM&nbsp;2.1. The weaker native memory of SAM&nbsp;2.1 leaves more long-term evidence for retrieval to
     recover.</p>
@@ -582,7 +599,7 @@
         <div>
           <h3>What each component contributes</h3>
           <p class="note">One component replaced or removed at a time, under the same memory budget. The last row gives
-            SAM&nbsp;3 MEMOIR's read and storage budget as five extra full frames instead of a graph (Table&nbsp;R2).</p>
+            SAM&nbsp;3 MEMOIR's read and storage budget as five extra full frames instead of a graph.</p>
         </div>
         <div class="chart-ctl">
           <div class="seg" id="seg-abl-bench" role="tablist" aria-label="Benchmark">
@@ -608,7 +625,7 @@
         <div>
           <h3>Other long-term memory designs on SAM&nbsp;3</h3>
           <p class="note">Five memory designs for SAM-style tracking, each in its SAM&nbsp;3 implementation, all starting from
-            the same first-frame mask (Table&nbsp;R1).</p>
+            the same first-frame mask.</p>
         </div>
         <div class="chart-ctl">
           <div class="seg" id="seg-riv-bench" role="tablist" aria-label="Benchmark">
@@ -657,7 +674,7 @@
   </div>
 </footer>
 
-<div class="lightbox" id="lightbox" hidden><img alt=""><p></p></div>
+<div class="lightbox" id="lightbox" hidden role="dialog" aria-label="Enlarged figure"><button class="lb-close" type="button" aria-label="Close">✕</button><img alt=""><p></p></div>
 <div class="tip" id="tip" hidden></div>
 
 <script>
@@ -678,6 +695,6 @@
 <script src="static/js/clip_scores.js?v=202612190027"></script>
 <script src="static/js/memory_curve.js?v=202612190027"></script>
 <script src="static/js/granularity.js?v=202612190027"></script>
-<script src="static/js/main.js?v=202612191900"></script>
+<script src="static/js/main.js?v=202612192200"></script>
 </body>
 </html>

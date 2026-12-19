@@ -384,7 +384,7 @@
         `<div class="t"></div>${c.desc ? '<div class="d"></div>' : ""}<div class="meta">` +
         `<span class="chip"></span>` +
         (absent > 0 ? `<span class="chip">absent ${absent.toFixed(absent < 10 ? 1 : 0)} s</span>` : "") +
-        (sp !== 1 ? `<span class="chip">${sp}× speed</span>` : "") +
+        (sp !== 1 ? `<span class="chip" title="The video file is sped up; the absence is given in real time">sped up ${sp}×</span>` : "") +
         (m ? `<span class="chip j"><i>J</i> ${m.sam3.toFixed(2)} → <b>${m.memoir.toFixed(2)}</b></span>` : "") +
         `</div>`;
       $(".t", b).textContent = c.title;
@@ -392,8 +392,12 @@
       $(".chip", b).textContent = c.dataset || "";
       b.addEventListener("click", () => {
         loadClip(i);
+        play();
         const r = player.getBoundingClientRect();
-        if (r.top < 0) player.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+        if (r.top < 0 || r.bottom > innerHeight) {
+          if (window.memoirNavHold) window.memoirNavHold();
+          player.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+        }
       });
       box.appendChild(b);
     });
@@ -643,9 +647,22 @@
     const r = tl.getBoundingClientRect();
     seek(Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)) * dur);
   }
-  tl.addEventListener("pointerdown", (ev) => { dragging = true; tl.setPointerCapture(ev.pointerId); seekFromEvent(ev); });
-  tl.addEventListener("pointermove", (ev) => { if (dragging) seekFromEvent(ev); });
-  tl.addEventListener("pointerup", () => { dragging = false; });
+  let touch0 = null;
+  tl.addEventListener("pointerdown", (ev) => {
+    if (ev.pointerType === "touch") { touch0 = { x: ev.clientX, y: ev.clientY }; return; }
+    dragging = true; tl.setPointerCapture(ev.pointerId); seekFromEvent(ev);
+  });
+  tl.addEventListener("pointermove", (ev) => {
+    if (touch0 && !dragging) {
+      const dx = Math.abs(ev.clientX - touch0.x), dy = Math.abs(ev.clientY - touch0.y);
+      if (dx > 8 && dx > dy) { dragging = true; try { tl.setPointerCapture(ev.pointerId); } catch (e) { /* already released */ } }
+    }
+    if (dragging) seekFromEvent(ev);
+  });
+  tl.addEventListener("pointerup", (ev) => {
+    if (touch0 && !dragging && Math.abs(ev.clientX - touch0.x) < 10 && Math.abs(ev.clientY - touch0.y) < 10) seekFromEvent(ev);
+    dragging = false; touch0 = null;
+  });
   // hover readout of the J strip (mouse only; touch scrubs)
   tl.addEventListener("pointermove", (ev) => {
     const d = cur && SCORES[cur.id];
@@ -658,7 +675,7 @@
       : `MEMOIR <i>J</i> ${v(d.m[i])} · SAM&nbsp;3 <i>J</i> ${v(d.s[i])}`), ev);
   });
   tl.addEventListener("pointerleave", hideTip);
-  tl.addEventListener("pointercancel", () => { dragging = false; });
+  tl.addEventListener("pointercancel", () => { dragging = false; touch0 = null; });
   tl.addEventListener("keydown", (ev) => {
     const step = ev.shiftKey ? 5 : 1;
     if (ev.key === "ArrowRight") { seek(video.currentTime + step); ev.preventDefault(); }
@@ -736,6 +753,7 @@
       const a = e.target.closest('a[href^="#"]');
       if (!a || !openFor(a.getAttribute("href").slice(1))) return;
       e.preventDefault();
+      if (window.memoirNavHold) window.memoirNavHold();
       deck.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
       history.replaceState(null, "", a.getAttribute("href"));
     });
@@ -755,6 +773,36 @@
     if (more) more.addEventListener("click", () => { $("#abstract").classList.add("open"); more.setAttribute("aria-expanded", "true"); });
   })();
 
+  /* =============================================================== SECTION NAV */
+  // Shown while the reader scrolls up (looking for something), hidden while reading down and during jumps, so it never
+  // takes vertical space from a figure that is being read.
+  (() => {
+    const nav = document.getElementById("topnav"), hero = document.getElementById("top");
+    if (!nav || !hero) return;
+    const links = [...nav.querySelectorAll("a[href^='#']:not(.tn-brand)")];
+    const secs = links.map((a) => document.querySelector(a.getAttribute("href")));
+    let lastY = scrollY, hold = 0, holdT = 0, ticking = false;
+    const setShow = (v) => nav.classList.toggle("show", v);
+    window.memoirNavHold = () => { hold = 1; setShow(false); clearTimeout(holdT); holdT = setTimeout(() => { hold = 0; lastY = scrollY; }, 900); };
+    document.addEventListener("click", (e) => {
+      const a = e.target.closest && e.target.closest("a[href^='#']");
+      if (a) window.memoirNavHold();
+    }, true);
+    function update() {
+      ticking = false;
+      const y = scrollY;
+      if (hold) { clearTimeout(holdT); holdT = setTimeout(() => { hold = 0; lastY = scrollY; }, 250); lastY = y; return; }
+      if (y < hero.offsetTop + hero.offsetHeight) setShow(false);
+      else if (y < lastY - 6) setShow(true);
+      else if (y > lastY + 6) setShow(false);
+      if (Math.abs(y - lastY) > 6) lastY = y;
+      let k = -1;
+      secs.forEach((sec, i) => { if (sec && sec.getBoundingClientRect().top < 90) k = i; });
+      links.forEach((a, i) => a.classList.toggle("on", i === k));
+    }
+    addEventListener("scroll", () => { if (!ticking) { ticking = true; requestAnimationFrame(update); } }, { passive: true });
+  })();
+
   /* =============================================================== GLOSSARY */
   // Any <span class="gl" data-gl="KEY"> (here or written by the 3D replay) shows its definition: hover or focus with a
   // mouse or keyboard, tap on touch screens.
@@ -770,7 +818,14 @@
       Seeds: "<b>Seeds</b><br>The graph nodes that best match a routed query region in the frozen memory-attention space; PPR starts from them.",
       Payload: "<b>Payload</b><br>The memory tokens handed to the frozen memory attention: the native recent memory plus what was retrieved.",
       FIFO: "<b>Short FIFO</b><br>SAM 3's window of its most recent frames; a frame leaving it enters MEMOIR's graph.",
+      JF: "<b><i>J</i>&amp;<i>F</i></b><br>The standard video-segmentation score: the mean of region similarity <i>J</i> (mask IoU) and contour accuracy <i>F</i>, in percent. MOSEv2 reports <i>J</i>&amp;<i>Ḟ</i>, whose contour tolerance adapts to the object's size.",
+      Native: "<b>Native memory</b><br>What SAM 3 reads on its own: the first frame and the few most recent frames where it found the target.",
     };
+    const gdl = document.querySelector("#glossary dl");
+    if (gdl) gdl.innerHTML = Object.keys(G).map((k) => {
+      const m = G[k].match(/^<b>(.*?)<\/b><br>(.*)$/);
+      return m ? `<dt>${m[1]}</dt><dd>${m[2]}</dd>` : "";
+    }).join("");
     let on = null, lastPointer = "mouse";
     const show = (el) => {
       const html = G[el.dataset.gl];
