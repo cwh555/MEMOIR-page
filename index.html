@@ -21,7 +21,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Source+Sans+3:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Source+Serif+4:opsz,wght@8..60,600;8..60,700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="static/css/style.css?v=202612191900">
-<link rel="stylesheet" href="static/css/sgm.css?v=202612191630">
+<link rel="stylesheet" href="static/css/sgm.css?v=202612192000">
 </head>
 <body>
 
@@ -385,14 +385,22 @@
 
   <div class="sgm-app">
     <div class="sgm-top">
-      <div class="seg sgm-levels" role="group" aria-label="Detail level"></div>
+      <div class="sgm-levwrap"><div class="seg sgm-levels" role="group" aria-label="Detail level"></div></div>
+      <button type="button" class="sgm-tourbtn" aria-label="Guided tour: what the paper does, in 11 short steps" title="A guided tour of this run">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/></svg>Tour</button>
     </div>
-    <p class="sgm-caption" aria-live="polite"></p>
+    <div class="sgm-capwrap">
+      <p class="sgm-caption" id="sgm-caption"></p>
+      <button type="button" class="sgm-more" aria-expanded="false" aria-controls="sgm-caption" hidden>more</button>
+    </div>
 
     <div class="sgm-main">
       <div class="sgm-3d">
         <div class="sgm-3d-host"></div>
         <div class="sgm-counts" aria-live="polite"></div>
+        <button type="button" class="icon sgm-keybtn" aria-expanded="false" aria-label="Counts and legend" title="Counts and legend">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 11v6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><circle cx="12" cy="7.6" r="1.3" fill="currentColor"/></svg>
+        </button>
         <button type="button" class="icon sgm-reset" aria-label="Reset the 3D view" title="Reset view">
           <svg viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3M4.5 4.5v4h4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </button>
@@ -410,9 +418,24 @@
         <div class="sgm-legend"></div>
         <p class="sgm-hint">Drag to rotate · scroll to zoom · right-drag to pan</p>
         <p class="sgm-3d-msg">Loading the recorded trace…</p>
+        <div class="sgm-tour" role="region" aria-label="Guided tour" hidden>
+          <p class="sgm-tourtxt" aria-live="polite"></p>
+          <div class="sgm-tournav">
+            <span class="sgm-tourcnt"></span>
+            <button type="button" class="sgm-tprev">‹ Back</button>
+            <button type="button" class="sgm-tnext">Next ›</button>
+            <button type="button" class="sgm-texit" aria-label="Exit the tour" title="Exit the tour (Esc)">✕</button>
+          </div>
+          <i class="sgm-tourbar" aria-hidden="true"></i>
+        </div>
       </div>
 
-      <div class="sgm-side">
+      <div class="sgm-side" data-tab="step">
+        <div class="sgm-tabs" role="tablist" aria-label="Panel">
+          <button type="button" role="tab" id="sgm-tab-step" data-tab="step" aria-selected="true">Step</button>
+          <button type="button" role="tab" id="sgm-tab-frame" data-tab="frame" aria-selected="false">Frame</button>
+        </div>
+        <div class="sgm-ctl"></div>
         <div class="sgm-fhead"><span class="ttl"></span>
           <button type="button" class="sgm-unpin" hidden aria-label="Follow the current frame again">follow current ✕</button></div>
         <div class="sgm-frame"><canvas class="sgm-canvas" aria-label="Current frame with its regions"></canvas></div>
@@ -437,6 +460,10 @@
       </div>
       <span class="sgm-tlabel"></span>
       <select class="sgm-speed" aria-label="Playback speed" title="Playback speed"></select>
+      <div class="sgm-jumpmenu">
+        <button type="button" class="sgm-jumpbtn" aria-haspopup="true" aria-expanded="false" aria-controls="sgm-jumppop">Jump<span class="jto"> to</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 14l5-5 5 5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <div class="sgm-jumppop" id="sgm-jumppop" role="group" aria-label="Jump to" hidden></div>
+      </div>
     </div>
     <div class="sgm-jumps" role="group" aria-label="Jump to"></div>
   </div>
@@ -638,7 +665,7 @@
   (function () {
     var s = document.getElementById("sgm-viz");
     if (!s) return;
-    var go = function () { import("./static/js/sgm/app.js?v=202612191700").catch(function (e) { console.error(e); }); };
+    var go = function () { import("./static/js/sgm/app.js?v=202612192000").catch(function (e) { console.error(e); }); };
     if ("IntersectionObserver" in window) {
       var io = new IntersectionObserver(function (es) {
         if (es.some(function (e) { return e.isIntersecting; })) { io.disconnect(); go(); }

@@ -34,7 +34,7 @@ const pad3 = (n) => String(n).padStart(3, "0");
 
 // ------------------------------------------------------------------------------------------- data
 // DATA_V: bump when static/data/sgm is regenerated, so cached data never meets newer code (Pages caches 10 min)
-const DATA_V = "20261219";
+const DATA_V = "20261219b";
 const vurl = (u) => u + (u.includes("?") ? "&" : "?") + "v=" + DATA_V;
 async function getJSON(u) { const r = await fetch(vurl(u)); if (!r.ok) throw new Error(u + " " + r.status); return r.json(); }
 async function getBuf(u) { const r = await fetch(vurl(u)); if (!r.ok) throw new Error(u + " " + r.status); return r.arrayBuffer(); }
@@ -44,6 +44,32 @@ const deLog = (q, vmax) => (q === 0 ? 0 : vmax * Math.pow(10, ((q - 1) / 254) * 
 
 let IDX = null, RK = null;
 const chunkOf = (t) => Math.floor(t / IDX.chunk);
+
+// "SAM 3 reads now": frames where SAM 3 alone (no MEMOIR) found the target, from its output masks
+// (tools/trace/export_sam3_masks.py). Its native memory at frame t (Proposition 1 of the paper): frame 0 plus the K most
+// recent frames of O_t = {t-1} and every earlier frame whose prediction passed selection, approximated here by "its
+// output mask is non-empty".
+let S3 = null;
+async function loadSam3() {
+  try {
+    const J = await getJSON(BASE + "sam3.json");
+    const ok = new Uint8Array(IDX.num_frames);
+    for (const [a, b] of J.found) ok.fill(1, a, b + 1);
+    S3 = { ok, K: J.K || 6 };
+  } catch (e) { console.warn("[sgm] no SAM 3 masks:", e); }
+}
+function sam3Window(t) {
+  if (!S3 || t < 1) return [];
+  const out = [0], o = [];
+  if (t - 1 > 0) o.push(t - 1);
+  for (let s = t - 2; s > 0 && o.length < S3.K; s--) if (S3.ok[s]) o.push(s);
+  return out.concat(o.reverse());
+}
+const spans = (fs) => {             // [197, 198, 199, 200, 208] -> "197–200, 208"
+  const out = [];
+  for (const f of fs) { const l = out[out.length - 1]; if (l && f === l[1] + 1) l[1] = f; else out.push([f, f]); }
+  return out.map(([a, b]) => (a === b ? `${a}` : `${a}–${b}`)).join(", ");
+};
 
 // FGAL region maps, one file per chunk of frames
 const regBufs = new Map();
@@ -202,9 +228,12 @@ const JUMPS = [
   ["most_deletions", "Most deletions", { stage: "manage", mstep: "capacity" }],
   ["largest_retrieval", "Largest retrieval", { stage: "retrieve", rstep: "payload" }],
 ];
-const SPEEDS = [0.25, 0.5, 1, 2, 4];
+// Speed labels; each plays at RATE times its label (the paced beats read well only faster than "real time"), so the
+// default "2×" runs at 4 times the beat durations below
+const SPEEDS = [0.5, 1, 2, 4, 8], RATE = 2;
+const rate = () => S.speed * RATE;
 const S = { level: "pipeline", t: 0, playing: false, speed: 2, detail: "detailed", stage: "retrieve", ins: "after",
-            rstep: "route", it: 10, mstep: "before", pin: null };
+            rstep: "route", it: 10, mstep: "before", pin: null, sam3: true };
 let R = null, view = null, viewOK = true;
 
 // ------------------------------------------------------------------------------------------- boot
@@ -212,18 +241,18 @@ async function boot() {
   root.classList.add("sgm-loading");
   IDX = await getJSON(BASE + "index.json");
   RK = Object.keys(IDX.runs)[0];
-  R = await loadRun(RK);
+  [R] = await Promise.all([loadRun(RK), loadSam3()]);
   S.t = R.J.jumps.target_returns ?? Math.min(IDX.num_frames - 1, 60);
   await Promise.all([ensureDet(S.t), loadRegions(chunkOf(S.t))]);
   buildUI();
   try {
-    const { createView } = await import("./view3d.js?v=202612191200");
+    const { createView } = await import("./view3d.js?v=202612192000");
     view = createView($(".sgm-3d-host"), {
       index: IDX, atlasUrl: vurl(IMG + "atlas.jpg"), reducedMotion: reduce,
       onHover: (h, x, y) => hover3d(h, x, y), onPick: (h, e) => pick3d(h, e), margins: overlayMargins,
     });
     view.setRun(R);
-    view.setSpeed(S.speed);
+    view.setSpeed(rate());
   } catch (e) {
     viewOK = false;
     console.warn("[sgm] 3D view unavailable:", e);
@@ -236,11 +265,13 @@ async function boot() {
     new IntersectionObserver((es) => es.forEach((e) => {
       view.setActive(e.isIntersecting);
       if (!e.isIntersecting && S.playing) setPlaying(false);
+      if (!e.isIntersecting && T.on) tourHold();
     }), { threshold: 0.01 }).observe($(".sgm-3d"));
   } else if (viewOK) view.setActive(true);
   syncBeats();
   update(true);
   if (viewOK) view.resetView(...fitRange());
+  if (location.hash === "#sgm-tour") startTour();
 }
 // the 3D camera frames these planes (and the Anchor bank) until the user moves the camera
 function fitRange() {
@@ -248,11 +279,46 @@ function fitRange() {
   if (S.level === "growth" || S.level === "partition") return [0, n - 1];
   return [0, Math.min(n - 1, Math.max(60, Math.ceil((S.t + 3) / 60) * 60))];
 }
-function overlayMargins() {      // room taken by the counts (top) and legend (bottom) over the 3D canvas
+function overlayMargins() {      // room taken by the counts / tour (top) and legend / tour (bottom) over the 3D canvas
   const host = $(".sgm-3d-host").getBoundingClientRect();
-  const c = $(".sgm-counts").getBoundingClientRect(), l = $(".sgm-legend").getBoundingClientRect();
-  const over = (r) => r.height > 0 && r.top < host.bottom && r.bottom > host.top;
-  return { top: over(c) ? c.bottom - host.top + 10 : 14, bottom: over(l) ? host.bottom - l.top + 8 : 26, side: 14 };
+  const over = (e) => { const r = e.getBoundingClientRect(); return r.height > 0 && r.top < host.bottom && r.bottom > host.top ? r : null; };
+  let top = 46, bottom = 26;       // the buttons in the top corners, the hint at the bottom
+  for (const e of [$(".sgm-counts"), $(".sgm-legend"), $(".sgm-tour")]) {
+    const r = over(e);
+    if (!r) continue;
+    if (r.top - host.top < host.bottom - r.bottom) top = Math.max(top, r.bottom - host.top + 10);
+    else bottom = Math.max(bottom, host.bottom - r.top + 8);
+  }
+  return { top, bottom, side: 14 };
+}
+
+// ------------------------------------------------------------------------------------------- glossary
+// The first occurrence of each glossary term in a block of generated text becomes <span class="gl" data-gl=KEY>,
+// which main.js explains on hover / focus / tap. Text inside buttons, links, labels and existing terms is left alone.
+const GLOSS = [["SGM", /\bSGM\b/], ["QCGR", /\bQCGR\b/], ["BAM", /\bBAM\b/], ["FGAL", /\bFGAL\b/],
+  ["PPR", /Personalized PageRank|\bPPR\b/], ["Anchor", /\bAnchors?\b/], ["Route", /\bRoute\b/], ["Seeds", /\bSeeds\b/],
+  ["Payload", /\bPayload\b/], ["FIFO", /\b(?:[Ss]hort )?FIFO\b/]];
+function glossify(el) {
+  const used = new Set(), skip = "button, a, label, select, .gl, .sgm-kv, .sgm-paylist, table, sub";
+  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (n.parentElement.closest(skip) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT) });
+  const nodes = [];
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) nodes.push(n);
+  for (let n of nodes) {
+    for (const [key, re] of GLOSS) {
+      if (used.has(key) || !n) continue;
+      const m = re.exec(n.data);
+      if (!m) continue;
+      used.add(key);
+      const mid = n.splitText(m.index), after = mid.splitText(m[0].length);
+      const sp = document.createElement("span");
+      sp.className = "gl"; sp.dataset.gl = key; sp.tabIndex = 0;
+      sp.textContent = m[0];
+      mid.replaceWith(sp);
+      // the rest of this text may hold other terms: carry on in the part before and the part after
+      nodes.push(after);
+      n = n.data ? n : null;
+    }
+  }
 }
 
 // ------------------------------------------------------------------------------------------- UI build
@@ -263,6 +329,7 @@ function buildUI() {
   segLevel.addEventListener("click", (e) => {
     const b = e.target.closest("button"); if (!b) return;
     setLevel(b.dataset.k);
+    b.scrollIntoView({ block: "nearest", inline: "nearest" });
   });
   arrowNav(segLevel);
   const sc = $(".sgm-scrub");
@@ -274,29 +341,65 @@ function buildUI() {
   $(".sgm-fwd").addEventListener("click", () => { setPlaying(false); stepBy(1); });
   const sp = $(".sgm-speed");
   sp.innerHTML = SPEEDS.map((x) => `<option value="${x}" ${x === S.speed ? "selected" : ""}>${x}×</option>`).join("");
-  sp.addEventListener("change", () => { S.speed = +sp.value; if (viewOK && view) view.setSpeed(S.speed); if (S.playing) schedule(); });
+  sp.addEventListener("change", () => { S.speed = +sp.value; if (viewOK && view) view.setSpeed(rate()); if (S.playing) schedule(); });
   $(".sgm-reset").addEventListener("click", () => view && view.resetView(...fitRange()));
   $(".sgm-unpin").addEventListener("click", () => { S.pin = null; update(); });
   $(".sgm-legend").addEventListener("click", (e) => {
-    const b = e.target.closest("button[data-layer]"); if (!b || !viewOK) return;
+    const b = e.target.closest("button[data-layer]"); if (!b) return;
     const on = b.getAttribute("aria-pressed") !== "true";
     b.setAttribute("aria-pressed", on);
-    view.setLayerVisible(b.dataset.layer, on);
+    if (b.dataset.layer === "sam3") S.sam3 = on;
+    if (viewOK) view.setLayerVisible(b.dataset.layer, on);
   });
-  // jump targets + scrubber marks
+  // phones: counts and legend sit behind the (i) button
+  const kb = $(".sgm-keybtn"), d3 = $(".sgm-3d");
+  kb.addEventListener("click", () => { const on = !d3.classList.contains("show-key"); d3.classList.toggle("show-key", on); kb.setAttribute("aria-expanded", on); });
+  // phones: the side panel is two tabs, the step (stepper + text) and the frame
+  const side = $(".sgm-side"), tabs = $$(".sgm-tabs button");
+  const setTab = (k, focus) => {
+    side.dataset.tab = k;
+    tabs.forEach((b) => { const on = b.dataset.tab === k; b.setAttribute("aria-selected", on); b.tabIndex = on ? 0 : -1; if (on && focus) b.focus(); });
+    draw2d();
+  };
+  tabs.forEach((b) => b.addEventListener("click", () => setTab(b.dataset.tab)));
+  $(".sgm-tabs").addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+    setTab(side.dataset.tab === "step" ? "frame" : "step", true); e.preventDefault();
+  });
+  setTab("step");
+  // caption: one line on short screens, "more" opens it
+  const more = $(".sgm-more"), cap = $(".sgm-caption");
+  more.addEventListener("click", () => { const on = !cap.classList.contains("open"); cap.classList.toggle("open", on); more.setAttribute("aria-expanded", on); more.textContent = on ? "less" : "more"; });
+  new ResizeObserver(() => fitCaption()).observe(cap);
+  // jump targets: chips (tall screens) and a menu in the transport row, + scrubber marks
   const J = R.J.jumps, n1 = IDX.num_frames - 1;
-  $(".sgm-jumps").innerHTML = `<span class="lab">Jump to</span>` + JUMPS.filter(([k]) => J[k] != null).map(([k, name]) =>
-    `<button type="button" data-k="${k}">${name} <span>${J[k]}</span></button>`).join("");
-  $(".sgm-jumps").addEventListener("click", (e) => { const b = e.target.closest("button[data-k]"); if (b) jump(b.dataset.k); });
-  addEventListener("memoir:sgm-jump", (e) => { if (R.J.jumps[e.detail] != null) jump(e.detail); });   // from "Video results"
+  const jl = JUMPS.filter(([k]) => J[k] != null);
+  const jb = (cls) => jl.map(([k, name]) => `<button type="button" class="${cls}" data-k="${k}">${name} <span>${J[k]}</span></button>`).join("");
+  $(".sgm-jumps").innerHTML = `<span class="lab">Jump to</span>` + jb("");
+  $(".sgm-jumppop").innerHTML = jb("");
+  const jbtn = $(".sgm-jumpbtn"), jpop = $(".sgm-jumppop");
+  const jmenu = (open) => { jpop.hidden = !open; jbtn.setAttribute("aria-expanded", open); };
+  jbtn.addEventListener("click", () => jmenu(jpop.hidden));
+  document.addEventListener("pointerdown", (e) => { if (!jpop.hidden && !e.target.closest(".sgm-jumpmenu")) jmenu(false); });
+  for (const box of [$(".sgm-jumps"), jpop]) box.addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-k]"); if (!b) return;
+    if (box === jpop) { jmenu(false); jbtn.focus(); }
+    jump(b.dataset.k);
+  });
+  addEventListener("memoir:sgm-jump", (e) => { if (R.J.jumps[e.detail] != null) { stopTour(); jump(e.detail); } });   // from "Video results"
   const at = (f) => `calc(9px + (100% - 18px) * ${(f / n1).toFixed(5)})`;
   $(".sgm-marks").innerHTML = (R.J.absent || []).map(([a, b]) =>
     `<i class="gap" style="left:${at(a)};width:calc((100% - 18px) * ${((b - a + 1) / n1).toFixed(5)})" title="target out of view, frames ${a}–${b}"></i>`).join("") +
-    JUMPS.filter(([k]) => J[k] != null).map(([k]) => `<i class="tick" style="left:${at(J[k])}"></i>`).join("");
+    jl.map(([k]) => `<i class="tick" style="left:${at(J[k])}"></i>`).join("");
   // layout popover
   const lb = $(".sgm-laybtn"), lp = $(".sgm-laypop");
   lb.addEventListener("click", () => { const open = lp.hidden; lp.hidden = !open; lb.setAttribute("aria-expanded", open); });
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !lp.hidden) { lp.hidden = true; lb.setAttribute("aria-expanded", false); lb.focus(); } });
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    if (!lp.hidden) { lp.hidden = true; lb.setAttribute("aria-expanded", false); lb.focus(); }
+    else if (!jpop.hidden) { jmenu(false); jbtn.focus(); }
+    else if (T.on) stopTour(true);
+  });
   const lt = $(".sgm-ltime"), ls = $(".sgm-lspread"), li = $(".sgm-limg");
   const applyLayout = () => {
     const time = Math.pow(2, +lt.value), spread = Math.pow(2, +ls.value);
@@ -310,19 +413,85 @@ function buildUI() {
   ls.addEventListener("input", applyLayout);
   li.addEventListener("change", applyLayout);
   $(".sgm-lreset").addEventListener("click", () => { lt.value = 0; ls.value = 0; li.checked = true; applyLayout(); });
+  // side panel controls (re-rendered with the state; listeners delegated once)
+  const ctl = $(".sgm-ctl"), info = $(".sgm-info");
+  ctl.addEventListener("click", onCtl);
+  info.addEventListener("click", onCtl);
+  arrowNav(ctl);
+  info.addEventListener("input", (e) => {
+    if (!e.target.classList.contains("sgm-iter")) return;
+    setPlaying(false); stopPpr(); S.it = +e.target.value; syncBeats(); update(false, true);
+  });
   // 2D canvas hover
   const cv = $(".sgm-canvas");
   cv.addEventListener("pointermove", (e) => hover2d(e));
   cv.addEventListener("pointerleave", () => { hideTip(); if (viewOK && view) view.highlight(-1); });
-  new ResizeObserver(() => draw2d()).observe($(".sgm-frame"));
+  new ResizeObserver(() => draw2d()).observe($(".sgm-side"));
+  // tour
+  $(".sgm-tourbtn").addEventListener("click", () => (T.on ? stopTour() : startTour()));
+  $(".sgm-tprev").addEventListener("click", () => tourGo(T.i - 1));
+  $(".sgm-tnext").addEventListener("click", () => (T.i >= T.beats.length - 1 ? stopTour() : tourGo(T.i + 1)));
+  $(".sgm-texit").addEventListener("click", () => stopTour(true));
+  // any other control used during the tour pauses its auto-advance (orbiting the 3D view does not)
+  $(".sgm-app").addEventListener("pointerdown", (e) => {
+    if (T.on && !e.target.closest(".sgm-tour, .sgm-tourbtn, canvas.sgm-gl, .sgm-keybtn, .sgm-tabs, .sgm-more")) tourHold();
+  }, true);
+  $(".sgm-app").addEventListener("keydown", (e) => {
+    if (T.on && e.key !== "Escape" && e.key !== "Tab" && !e.target.closest(".sgm-tour")) tourHold();
+  }, true);
+  // scrolling to #sgm-viz (hero button, cross-links) lands on the app, not on the section heading
+  const lead = () => root.style.setProperty("--sgm-lead", Math.max(0, $(".sgm-app").getBoundingClientRect().top - root.getBoundingClientRect().top - 8) + "px");
+  lead();
+  new ResizeObserver(lead).observe(root);
+}
+function onCtl(e) {                 // stage / step / detail buttons of the side panel
+  const b = e.target.closest("button");
+  if (!b || b.disabled) return;
+  const grp = b.parentElement;
+  if (grp.classList.contains("sgm-steps") && grp.classList.contains("r")) {
+    setPlaying(false);
+    S.rstep = b.dataset.k;
+    if (S.level === "pipeline") S.stage = "retrieve";
+    S.it = 10;
+    syncBeats();
+    if (S.rstep === "ppr") startPpr();
+    update();
+  } else if (grp.classList.contains("sgm-steps") && grp.classList.contains("m")) {
+    setPlaying(false);
+    S.mstep = b.dataset.k;
+    if (S.level === "pipeline") S.stage = "manage";
+    syncBeats();
+    update();
+  } else if (grp.classList.contains("sgm-stages")) {
+    setPlaying(false);
+    const i = P.beats.findIndex((x) => x.set && x.set.stage === b.dataset.k);
+    if (i >= 0) applyBeat(i);
+  } else if (grp.classList.contains("sgm-detail")) {
+    if (b.dataset.k === S.detail) return;
+    S.detail = b.dataset.k;
+    const playing = S.playing;
+    setPlaying(false);
+    syncBeats();
+    update();
+    if (playing) setPlaying(true);
+  } else if (b.classList.contains("sgm-iplay")) { setPlaying(false); startPpr(true); }
+  else if (b.classList.contains("sgm-playall")) playAllSteps();
+  else if (b.classList.contains("sgm-replay")) { setPlaying(false); startFgal(curFocus(), 2600 / rate()); }
+}
+function fitCaption() {             // show "more" only when the one-line caption is cut
+  const cap = $(".sgm-caption"), more = $(".sgm-more");
+  if (cap.classList.contains("open")) { more.hidden = false; return; }
+  more.hidden = !(cap.scrollWidth > cap.clientWidth + 1);
 }
 function markSeg(seg, k) {
   $$("button", seg).forEach((b) => { const on = b.dataset.k === k; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
 }
-function arrowNav(seg) {
+function arrowNav(seg) {             // arrow keys move along the buttons of the focused button's group
   seg.addEventListener("keydown", (e) => {
     if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
-    const bs = $$("button:not(:disabled)", seg), i = bs.indexOf(document.activeElement);
+    const cur = document.activeElement;
+    if (!cur || cur.tagName !== "BUTTON" || !seg.contains(cur)) return;
+    const bs = $$(":scope > button:not(:disabled)", cur.parentElement), i = bs.indexOf(cur);
     if (i < 0) return;
     const j = (i + (e.key === "ArrowRight" ? 1 : bs.length - 1)) % bs.length;
     bs[j].focus(); bs[j].click(); e.preventDefault();
@@ -373,7 +542,7 @@ async function jump(key) {
 // ------------------------------------------------------------------------------------------- beats (playback)
 // Every level is played as a list of beats per tracking frame; a beat sets some fields of S and lasts `dur`
 // milliseconds at 1x. Play walks the beats (then the next frame); step back / forward move by one beat.
-const P = { t: -1, level: "", detail: "", beats: [], i: 0, timer: 0, stopAtEnd: false };
+const P = { t: -1, level: "", detail: "", beats: [], i: 0, timer: 0, stopAtEnd: false, until: -1 };
 function rBeats(t, compact) {
   const d = retData(t), out = [];
   const add = (rstep, dur, it) => out.push({ set: { stage: "retrieve", rstep, it: it ?? 10 }, dur });
@@ -447,7 +616,7 @@ function applyBeat(i) {
   update(false, onlyIt);
   if (b.fgal != null) {
     const f = S.level === "partition" ? focusFrame() : S.t;
-    startFgal(f, b.fgal && !reduce ? (b.dur * 0.85) / S.speed : 0);
+    startFgal(f, b.fgal && !reduce ? (b.dur * 0.85) / rate() : 0);
   } else settleFgal();
 }
 let stepping = false;
@@ -479,7 +648,7 @@ function setPlaying(on, stopAtEnd) {
   const pa = $(".sgm-playall");
   if (pa) pa.classList.toggle("playing", on && P.stopAtEnd);
   clearTimeout(P.timer);
-  if (!on) return;
+  if (!on) { P.until = -1; return; }
   stopPpr();
   if (P.t !== S.t || P.level !== S.level || P.detail !== S.detail) syncBeats();
   if (S.t >= IDX.num_frames - 1 && P.i >= P.beats.length - 1) {     // at the very end: start over
@@ -496,9 +665,9 @@ function schedule() {
     if (!S.playing) return;
     if (P.stopAtEnd && P.i >= P.beats.length - 1) { setPlaying(false); return; }
     const ok = await stepBy(1);
-    if (!ok) { setPlaying(false); return; }
+    if (!ok || (P.until >= 0 && S.t >= P.until && P.i >= P.beats.length - 1)) { setPlaying(false); return; }
     schedule();
-  }, (b ? b.dur : 300) / S.speed);
+  }, (b ? b.dur : 300) / rate());
 }
 function playAllSteps() {           // retrieval: the whole sequence of this frame, from Route to Payload
   if (S.playing && P.stopAtEnd) { setPlaying(false); return; }
@@ -507,6 +676,163 @@ function playAllSteps() {           // retrieval: the whole sequence of this fra
   syncBeats(true);
   update();
   setPlaying(true, true);
+}
+
+
+// ------------------------------------------------------------------------------------------- guided tour
+// A short story of the paper told with this run: each beat sets the state machine (level, frame, stage, step),
+// plays what it shows, then waits for reading time and moves on. The caption box lies over the 3D view (no page
+// height). Using any other control holds the tour where it is; Next carries on, Esc or ✕ ends it.
+const T = { on: false, i: 0, beats: [], tok: 0, timer: 0, auto: true };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function waitFor(cond, tok, max = 30000) {
+  const t0 = performance.now();
+  while (T.tok === tok && !cond() && performance.now() - t0 < max) await sleep(120);
+}
+async function tourSet(o) {         // jump straight to a state (no beat playback)
+  setPlaying(false); stopFgal(); stopPpr();
+  S.pin = null;
+  if (o.level && o.level !== S.level) { S.level = o.level; markSeg($(".sgm-levels"), o.level); }
+  if (o.t != null && o.t !== S.t) { S.t = o.t; $(".sgm-scrub").value = o.t; }
+  await ensureDet(S.t);
+  for (const k of ["stage", "ins", "rstep", "mstep", "it", "detail"]) if (o[k] != null) S[k] = o[k];
+  syncBeats();
+  update();
+}
+function tourBeats() {
+  const J = R.J.jumps, fps = IDX.fps;
+  const leave = J.target_leaves, back = J.target_returns;
+  const gap = (R.J.absent || []).find(([a]) => a === leave) || [leave, back - 1];
+  let tA = 150;                     // a frame well before the exit at which a frame enters the graph
+  while (tA < leave - 1 && !R.frames[tA].ins.length) tA++;
+  const tC = Math.round((leave + back) / 20) * 10;   // the middle of the absence
+  const clip = (window.MEMOIR_CLIPS || []).find((c) => c.inside === "target_returns");
+  const mk = clip && clip.marks && clip.marks[0];
+  const B = [];
+  const add = (text, run) => B.push({ text, run });
+  add(() => `Frame ${tA}: the dancer is in view. FGAL cuts every tracked frame into regions; this one into ${IDX.frames[tA].n} regions.`,
+    async (tok) => {
+      await tourSet({ level: "pipeline", t: tA, stage: "partition", detail: "detailed" });
+      startFgal(tA, reduce ? 0 : 2600 / rate());
+      await waitFor(() => !fgal.running && !fgal.loading, tok);
+    });
+  add(() => { const ins = R.frames[tA].ins; return `When a frame leaves the short FIFO, its regions become graph nodes (SGM), linked by spatial edges and temporal links: frame ${ins[ins.length - 1]} adds ${insCounts(tA).add}.`; },
+    async (tok) => {
+      await tourSet({ level: "pipeline", t: tA, stage: "insert", ins: "before" });
+      await sleep(reduce ? 0 : 1600 / Math.min(2, rate()));
+      if (T.tok === tok) await tourSet({ stage: "insert", ins: "after" });
+    });
+  add(() => `Frame ${leave}: she leaves the view, for about ${Math.round((gap[1] - gap[0] + 1) / fps)} s (frames ${gap[0]}–${gap[1]}).`,
+    async (tok) => {
+      if (reduce) { await tourSet({ level: "growth", t: leave }); return; }
+      await tourSet({ level: "growth", t: Math.max(0, leave - 14) });
+      P.until = leave;
+      setPlaying(true);
+      P.until = leave;
+      await waitFor(() => !S.playing, tok);
+    });
+  add(() => {
+    const w = sam3Window(tC).filter((f) => f > 0 && f < tC - 1);
+    return w.length ? `Frame ${tC}, still away. SAM 3's own memory (green) holds frame 0, her exit (frames ${spans(w)}) and frame ${tC - 1}.`
+      : `Frame ${tC}, still away. SAM 3's own memory (green) holds frame 0 and its most recent frames.`;
+  }, async () => { await tourSet({ level: "growth", t: tC }); });
+  add(() => {
+    const st = stateAt(R, R.kEnd[tC]), fr = new Set();
+    let f0 = 1e9;
+    for (const i of st.live) { fr.add(R.nFrame[i]); f0 = Math.min(f0, R.nFrame[i]); }
+    return `MEMOIR's graph still holds regions of ${fr.size} frames, back to frame ${f0}: views of her from long before she left.`;
+  }, async () => { await tourSet({ level: "growth", t: tC }); });
+  add(() => {
+    const m = mgAt(J.most_deletions), c = m && mgCats(m);
+    const tail = c && c.anchorOf.size ? ` At frame ${J.most_deletions}, ${c.anchorOf.size} evicted nodes go into ${Object.keys(m.anchor).length} Anchors (blue).` : "";
+    return `BAM keeps the graph within its node and token budgets: it validates, compacts and evicts low-utility nodes.${tail}`;
+  }, async () => { await tourSet({ level: "pipeline", t: J.most_deletions, stage: "manage", mstep: "capacity" }); });
+  add(() => {
+    const rt = det(back).rt, nr = rt && rt.stab ? rt.stab.length : IDX.frames[back].n;
+    return `Frame ${back}: she returns. QCGR starts with Route: ${rt ? rt.uns.length : "the"} of ${nr} query regions are unstable (orange) and go to the graph.`;
+  }, async () => { await tourSet({ level: "pipeline", t: back, stage: "retrieve", rstep: "route", detail: "detailed" }); });
+  add(() => `Seeds: the ${(retData(back).ret.ppr || { seeds: [] }).seeds.length} graph nodes that match them best. Personalized PageRank spreads their relevance over the graph.`,
+    async (tok) => {
+      await tourSet({ level: "pipeline", t: back, stage: "retrieve", rstep: "seeds" });
+      await sleep(reduce ? 0 : 2200 / Math.min(2, rate()));
+      if (T.tok !== tok) return;
+      await tourSet({ rstep: "ppr", it: 10 });
+      startPpr();
+      const d = retData(back);
+      await waitFor(() => !d || !d.ppr || S.it >= d.ret.ppr.count - 1, tok);
+    });
+  add(() => { const c = retData(back).ret.cons; return `Extract takes the most relevant nodes; Consolidate keeps one per trajectory segment: ${c.n_emit} regions from ${c.src.length} frames (${c.src[0]}–${c.src[c.src.length - 1]}).`; },
+    async (tok) => {
+      await tourSet({ level: "pipeline", t: back, stage: "retrieve", rstep: "extract" });
+      await sleep(reduce ? 0 : 1800 / Math.min(2, rate()));
+      if (T.tok === tok) await tourSet({ rstep: "consolidate" });
+    });
+  add(() => `The Payload, these regions from before she left, is read by the frozen memory attention next to the native frames (green).`,
+    async () => { await tourSet({ level: "pipeline", t: back, stage: "retrieve", rstep: "payload" }); });
+  add(() => (mk ? `Result: SAM 3 alone misses her on return (J ${mk.sam3.toFixed(2)} at frame ${Math.round(mk.t * fps)}); with MEMOIR she is found (J ${mk.memoir.toFixed(2)}). No training: SAM 3 stays frozen.`
+    : `Result: SAM 3 alone misses her on return; with MEMOIR she is found. No training: SAM 3 stays frozen.`) + ` <a href="#videos">Watch both ↓</a>`,
+    async () => { await tourSet({ level: "pipeline", t: back, stage: "retrieve", rstep: "payload" }); });
+  return B;
+}
+function startTour() {
+  if (!R) return;
+  T.on = true;
+  T.beats = tourBeats();
+  root.classList.add("sgm-touring");
+  $(".sgm-tour").hidden = false;
+  $(".sgm-tourbtn").setAttribute("aria-pressed", "true");
+  if (viewOK) view.resetView(...fitRange());
+  tourGo(0);
+}
+function stopTour(user) {
+  if (!T.on) return;
+  T.on = false;
+  T.tok++;
+  clearTimeout(T.timer);
+  setPlaying(false); stopPpr();
+  root.classList.remove("sgm-touring", "sgm-tour-held");
+  $(".sgm-tour").hidden = true;
+  $(".sgm-tourbtn").setAttribute("aria-pressed", "false");
+  if (user) $(".sgm-tourbtn").focus({ preventScroll: true });
+  if (viewOK) view.renderOnce();
+}
+function tourHold() {               // another control was used: stay on this beat
+  if (!T.on || !T.auto) return;
+  T.auto = false;
+  clearTimeout(T.timer);
+  root.classList.add("sgm-tour-held");
+}
+async function tourGo(i) {
+  if (!T.on) return;
+  i = Math.max(0, Math.min(T.beats.length - 1, i));
+  T.i = i;
+  const tok = ++T.tok;
+  T.auto = !reduce;
+  clearTimeout(T.timer);
+  root.classList.remove("sgm-tour-held");
+  const bar = $(".sgm-tourbar");
+  bar.style.transition = "none"; bar.style.transform = "scaleX(0)";
+  const b = T.beats[i], last = i === T.beats.length - 1;
+  $(".sgm-tourcnt").textContent = `${i + 1} / ${T.beats.length}`;
+  $(".sgm-tprev").disabled = i === 0;
+  $(".sgm-tnext").textContent = last ? "Done" : "Next ›";
+  const txt = $(".sgm-tourtxt");
+  txt.classList.add("busy");
+  const run = b.run(tok);
+  // the text needs the beat's data (its frame's details); it appears once the state is set
+  await ensureDet(S.t);
+  await sleep(0);
+  if (T.tok !== tok) return;
+  txt.innerHTML = b.text();
+  glossify(txt);
+  txt.classList.remove("busy");
+  await run;
+  if (T.tok !== tok || !T.auto || last) return;
+  // reading time: as set at the default speed, shorter at higher speeds, longer at lower ones
+  const ms = Math.max(2400, Math.min(9000, Math.max(3800, txt.textContent.length * 55)) * 4 / Math.min(8, Math.max(2, rate())));
+  void bar.offsetWidth;
+  bar.style.transition = `transform ${ms}ms linear`; bar.style.transform = "scaleX(1)";
+  T.timer = setTimeout(() => { if (T.tok === tok && T.auto) tourGo(i + 1); }, ms);
 }
 
 // ------------------------------------------------------------------------------------------- focus frame
@@ -562,7 +888,7 @@ function update(instant, keepInfo) {
   if (!R) return;
   const t = S.t;
   const fps = IDX.fps;
-  $(".sgm-tlabel").innerHTML = `frame <b>${t}</b> / ${IDX.num_frames - 1} <span>· ${fmtS(t, fps)}</span>`;
+  $(".sgm-tlabel").innerHTML = `<span class="w">frame </span><b>${t}</b><span class="of"> / ${IDX.num_frames - 1}</span> <span>· ${fmtS(t, fps)}</span>`;
   $(".sgm-scrub").setAttribute("aria-valuetext", `frame ${t}, ${fmtS(t, fps)}`);
   if (!det(t)) {                  // details of this chunk are on their way
     root.classList.add("sgm-busy");
@@ -573,13 +899,15 @@ function update(instant, keepInfo) {
   root.classList.remove("sgm-busy");
   const ci = chunkOf(t);
   if (t % IDX.chunk >= IDX.chunk - 3 && ci + 1 <= R.J.nchunks - 1) loadDetail(ci + 1).catch(() => {});
-  $(".sgm-caption").textContent = LEVELS[S.level].cap;
+  const cap = $(".sgm-caption");
+  if (cap._lv !== S.level) { cap._lv = S.level; cap.textContent = LEVELS[S.level].cap; glossify(cap); fitCaption(); }
   root.dataset.level = S.level;
   const vis = (lastVis = computeVisual());
   if (viewOK) {
     view.autoFit(...fitRange());
     view.setState(vis, instant);
     view.setNowLabel(vis.nowLabel || "");
+    view.setSam3(sam3Window(t));
   }
   renderCounts(vis);
   renderLegend();
@@ -977,9 +1305,10 @@ function renderLegend() {
   }).join("");
   const layer = (key, cls, txt, n) =>
     `<button type="button" data-layer="${key}" aria-pressed="${$(`.sgm-legend [data-layer="${key}"]`)?.getAttribute("aria-pressed") ?? "true"}"><i class="${cls}"></i>${txt}${n === 0 ? " <small>(none in this video)</small>" : ""}</button>`;
-  const html = `<div class="items">${it}</div><div class="layers" role="group" aria-label="Edge types">` +
+  const html = `<div class="items">${it}</div><div class="layers" role="group" aria-label="Layers">` +
     layer("spatial", "l-solid", "spatial", 1) + layer("temporal", "l-dash", "temporal", 1) +
-    layer("similarity", "l-dot", "similarity", R.edgeSets.similarity.a.length) + "</div>";
+    layer("similarity", "l-dot", "similarity", R.edgeSets.similarity.a.length) +
+    (S3 ? layer("sam3", "l-s3", `SAM 3 reads now <small>(from its output masks)</small>`, 1) : "") + "</div>";
   const el = $(".sgm-legend");
   if (el._h !== html) { el.innerHTML = html; el._h = html; }
 }
@@ -991,73 +1320,42 @@ function stepSeg(steps, cur, cls, disabled) {
 const kv = (a) => `<p class="sgm-kv">${a.filter(Boolean).map((x) => `<span>${x}</span>`).join("")}</p>`;
 
 function renderInfo(v) {
-  const box = $(".sgm-info");
+  const box = $(".sgm-info"), ctl = $(".sgm-ctl");
   const t = S.t;
   const lv = S.level;
-  let h = "";
-  if (lv === "pipeline") h += pipelineInfo(v);
-  else if (lv === "growth") h += insertText(t) + `<p class="note">Frame <b>${t}</b> is being tracked. A frame enters the graph only when it leaves the Short FIFO, so graph frames lag the tracked frame. Hover a node for its region; click a plane or node to show that frame on the right.</p>`;
-  else if (lv === "partition") h += partitionInfo(v.focus, true);
-  else if (lv === "retrieval") h += retrievalInfo(t, false);
-  else h += managementInfo(t, false);
+  // the side panel: the stepper of the current level (.sgm-ctl, never scrolls away) and its text (.sgm-info)
+  let c = "", h = "";
+  if (lv === "pipeline") { c = pipelineCtl(); h = pipelineInfo(v); }
+  else if (lv === "growth") h = insertText(t) + `<p class="note">Frame <b>${t}</b> is being tracked. A frame enters the graph only when it leaves the Short FIFO, so graph frames lag the tracked frame. Hover a node for its region; click a plane or node to show that frame in the frame panel.</p>` + sam3Note(t);
+  else if (lv === "partition") h = partitionInfo(v.focus, true);
+  else if (lv === "retrieval") { c = retrievalCtl(t, false); h = retrievalInfo(t, false); }
+  else { c = managementCtl(t, false); h = managementInfo(t, false); }
+  const fa = document.activeElement, refocus = fa && fa.tagName === "BUTTON" && fa.dataset.k && ctl.contains(fa) ? [fa.parentElement.className, fa.dataset.k] : null;
+  if (ctl._h !== c) { ctl.innerHTML = c; ctl._h = c; }
+  ctl.hidden = !c;
+  if (refocus) { const g = [...ctl.querySelectorAll("button")].find((b) => b.parentElement.className === refocus[0] && b.dataset.k === refocus[1]); if (g) g.focus(); }
   box.innerHTML = h;
-  // wire controls
-  const rs = $(".sgm-steps.r", box);
-  if (rs) rs.addEventListener("click", (e) => {
-    const b = e.target.closest("button"); if (!b || b.disabled) return;
-    setPlaying(false);
-    S.rstep = b.dataset.k;
-    if (S.level === "pipeline") S.stage = "retrieve";
-    S.it = 10;
-    syncBeats();
-    if (S.rstep === "ppr") startPpr();
-    update();
-  });
-  const ms = $(".sgm-steps.m", box);
-  if (ms) ms.addEventListener("click", (e) => {
-    const b = e.target.closest("button"); if (!b || b.disabled) return;
-    setPlaying(false);
-    S.mstep = b.dataset.k;
-    if (S.level === "pipeline") S.stage = "manage";
-    syncBeats();
-    update();
-  });
-  const sg = $(".sgm-stages", box);
-  if (sg) sg.addEventListener("click", (e) => {
-    const b = e.target.closest("button"); if (!b || b.disabled) return;
-    setPlaying(false);
-    const i = P.beats.findIndex((x) => x.set && x.set.stage === b.dataset.k);
-    if (i >= 0) applyBeat(i);
-  });
-  const dm = $(".sgm-detail", box);
-  if (dm) dm.addEventListener("click", (e) => {
-    const b = e.target.closest("button"); if (!b || b.dataset.k === S.detail) return;
-    S.detail = b.dataset.k;
-    const playing = S.playing;
-    setPlaying(false);
-    syncBeats();
-    update();
-    if (playing) setPlaying(true);
-  });
-  for (const s of $$(".sgm-steps, .sgm-stages, .sgm-detail", box)) arrowNav(s);
-  const it = $(".sgm-iter", box);
-  if (it) it.addEventListener("input", () => { setPlaying(false); stopPpr(); S.it = +it.value; syncBeats(); update(false, true); });
-  const ip = $(".sgm-iplay", box);
-  if (ip) ip.addEventListener("click", () => { setPlaying(false); startPpr(true); });
-  const pa = $(".sgm-playall", box);
-  if (pa) { pa.addEventListener("click", playAllSteps); pa.classList.toggle("playing", S.playing && P.stopAtEnd); }
-  const rp = $(".sgm-replay", box);
-  if (rp) rp.addEventListener("click", () => { setPlaying(false); startFgal(v.focus, 2600 / S.speed); });
+  glossify(box);
+  const pa = $(".sgm-playall", ctl);
+  if (pa) pa.classList.toggle("playing", S.playing && P.stopAtEnd);
   if (lv === "partition" && !S.playing) ensureFgal(v.focus);
   if (eff() === "qpart" && fgal.f !== S.t) startFgal(S.t, 0);
   if (eff() === "management") drawUtil(v);
   refreshIter();
 }
-
-function insertText(t) {
-  const fr = R.frames[t], ins = fr.ins, ev = fr.ev;
+function sam3Note(t) {
+  const w = sam3Window(t);
+  if (!w.length) return "";
+  return `<p class="note sgm-s3note"><i aria-hidden="true"></i>SAM 3 alone reads frame${w.length > 1 ? "s" : ""} <b>${spans(w)}</b> now: frame 0 and its ${w.length - 1} most recent memory frame${w.length === 2 ? "" : "s"} (green planes; estimated from its output masks).</p>`;
+}
+function insCounts(t) {            // nodes added by the insert and removed by the management of tracking frame t
+  const ev = R.frames[t].ev;
   let add = 0, rem = 0;
   if (ev) for (let i = 0; i < R.N; i++) { if (R.birth[i] >= ev[0] && R.birth[i] < ev[1]) add++; if (R.death[i] >= ev[0] && R.death[i] < ev[1]) rem++; }
+  return { add, rem };
+}
+function insertText(t) {
+  const ins = R.frames[t].ins, { add, rem } = insCounts(t);
   return `<p class="sgm-now">${ins.length
     ? `Frame <b>${ins.join(", ")}</b> leaves the Short FIFO and enters the graph: <b>+${add}</b> nodes${rem ? `, <b>−${rem}</b> removed by management` : ""}.`
     : t === 0 ? "Frame 0 is the conditioning frame. It enters the graph once the first prediction arrives." : "No frame enters the graph at this step."}</p>`;
@@ -1081,28 +1379,36 @@ function routeKV(t) {
   if (rt.case === "warmup") h += `<p class="note">Warm-up: fewer than ${rt.hist} history frames, so no stability check yet; every region is routed.</p>`;
   return h;
 }
+function retrievalCtl(t, compact) {
+  const d = retData(t);
+  const off = !d || !d.ppr;
+  return `<div class="sgm-rhead">` + stepSeg(RSTEPS, S.rstep, "r", (k) => off && k !== "route" && !(k === "payload" && d && d.ret.pay)) +
+    (compact || off ? "" : `<button type="button" class="btn small ghost sgm-playall" title="Play Route → Payload for this frame"><span class="pl">▶ Play all steps</span><span class="pa">❚❚ Pause</span></button>`) + `</div>`;
+}
 function retrievalInfo(t, compact) {
   const d = retData(t);
   const off = !d || !d.ppr;
-  let h = `<div class="sgm-rhead">` + stepSeg(RSTEPS, S.rstep, "r", (k) => off && k !== "route" && !(k === "payload" && d && d.ret.pay)) +
-    (compact || off ? "" : `<button type="button" class="btn small ghost sgm-playall" title="Play Route → Payload for this frame"><span class="pl">▶ Play all steps</span><span class="pa">❚❚ Pause</span></button>`) + `</div>`;
-  h += `<p class="note sgm-steptext">${RSTEPS.find((s) => s[0] === S.rstep)[2]}</p>`;
+  let h = `<p class="note sgm-steptext">${RSTEPS.find((s) => s[0] === S.rstep)[2]}</p>`;
   if (S.rstep === "route" || !compact) h += routeKV(t);
   if (off) h += `<p class="note">${det(t).ret ? "Graph-LT retrieval is not active at this frame (the graph is still empty or too young)." : "No retrieval at this frame."}</p>`;
   else h += retrievalDetail(d, t, compact);
   return h;
 }
+function managementCtl(t, compact) {
+  const m = mgAt(t);
+  if (!m) return "";
+  const fired = new Set(mFired(t));
+  return stepSeg(MSTEPS, S.mstep, "m", compact ? (k) => k !== "after" && k !== "before" && !fired.has(k) : null);
+}
 function managementInfo(t, compact) {
   const m = mgAt(t);
   if (!m) return `<p class="note">No frame enters the graph at tracking frame ${t}, so there is no management step.</p>`;
   const cat = mgCats(m);
-  const fired = new Set(mFired(t));
-  let h = stepSeg(MSTEPS, S.mstep, "m", compact ? (k) => k !== "after" && k !== "before" && !fired.has(k) : null);
-  h += `<p class="note sgm-steptext">${MSTEPS.find((s) => s[0] === S.mstep)[2]}</p>`;
+  let h = `<p class="note sgm-steptext">${MSTEPS.find((s) => s[0] === S.mstep)[2]}</p>`;
   h += mgDetail(m, cat);
   return h;
 }
-function pipelineInfo(v) {
+function pipelineCtl() {
   const t = S.t, cur = S.stage;
   const has = { insert: true, manage: !!mFired(t), partition: true, retrieve: !!det(t).ret };
   const order = STAGES.map((s) => s[0]);
@@ -1110,6 +1416,13 @@ function pipelineInfo(v) {
     `<button type="button" data-k="${k}" class="${k === cur ? "on" : order.indexOf(k) < order.indexOf(cur) ? "done" : ""}" aria-pressed="${k === cur}" ${has[k] && P.beats.some((b) => b.set && b.set.stage === k) ? "" : "disabled"}><span class="n">${i + 1}</span>${name}</button>`).join("") +
     `</div><div class="seg sgm-detail" role="group" aria-label="Detail">` + [["brief", "Brief"], ["detailed", "Detailed"]].map(([k, n]) =>
     `<button type="button" data-k="${k}" class="${k === S.detail ? "on" : ""}" aria-pressed="${k === S.detail}">${n}</button>`).join("") + `</div></div>`;
+  if (cur === "manage") h += managementCtl(t, true);
+  else if (cur === "retrieve") h += retrievalCtl(t, true);
+  return h;
+}
+function pipelineInfo(v) {
+  const t = S.t, cur = S.stage;
+  let h = "";
   if (cur === "insert") {
     h += insertText(t);
     const ins = R.frames[t].ins;
@@ -1126,10 +1439,10 @@ function pipelineInfo(v) {
     h += `<p class="note">The query regions route this frame's retrieval; the same partition is reused when frame ${t} is admitted to the graph${R.insT[t] >= 0 ? ` (at tracking frame ${R.insT[t]})` : ""}.</p>`;
   } else {
     h += retrievalInfo(t, true);
+    if (S.rstep === "payload" || S.rstep === "route") h += sam3Note(t);
   }
   return h;
 }
-
 function retrievalDetail(d, t, compact) {
   const p = d.ret.ppr, st = stateAt(R, R.kEnd[t]);
   const s = S.rstep;
@@ -1158,6 +1471,7 @@ function retrievalDetail(d, t, compact) {
     h += kv([`τ<sub>con</sub> = <b>${c.thr}</b>`, `<b>${c.n_emit}</b> representatives kept`, `from <b>${c.src.length}</b> source frames`, `<b>${fmt(c.fg)}</b> fg + <b>${fmt(c.bg)}</b> bg tokens`]);
   } else if (s === "payload") {
     h += payloadBar(d.ret.pay, compact);
+    if (!compact) h += sam3Note(t);
   } else if (s === "route" && !compact) {
     h += `<p class="note">Right: query frame ${t}. Unstable regions (orange) are routed to the graph; stable regions (green) read only the native memory. Hover a region for its stability.</p>`;
   }
@@ -1256,7 +1570,7 @@ function startPpr(force) {
     syncBeats();
     update(false, true);
     if (S.it >= d.ret.ppr.count - 1) return;
-    pprTimer = setTimeout(() => { S.it++; tick(); }, 420 / S.speed);
+    pprTimer = setTimeout(() => { S.it++; tick(); }, 420 / rate());
   };
   tick();
 }
@@ -1285,7 +1599,11 @@ const ctx2d = (cv) => cv.getContext("2d", { willReadFrequently: true });
 function cvSetup() {
   const cv = $(".sgm-canvas"), box = $(".sgm-frame");
   const ar = IDX.hw[0] / IDX.hw[1];                  // height / width
-  const maxH = innerWidth <= 640 ? 260 : 320;
+  let maxH = innerWidth <= 640 ? 300 : 320;
+  if (innerWidth > 980) {          // desktop: the side panel has the fixed height of the 3D view; leave room for the
+    const sideH = $(".sgm-side").clientHeight;       // frame header, the stepper (up to three rows) and some text
+    if (sideH) maxH = Math.max(150, Math.min(320, sideH - 26 - 104 - 118 - 24));
+  }
   let w = box.clientWidth, h = Math.round(w * ar);
   if (h > maxH) { h = maxH; w = Math.round(h / ar); }
   const dpr = Math.min(2, devicePixelRatio || 1);
@@ -1380,6 +1698,15 @@ function header(f, extra) {
   const el = $(".sgm-fhead .ttl");
   if (el._h !== html) { el.innerHTML = html; el._h = html; }
   $(".sgm-unpin").hidden = S.pin == null;
+  const tab = $("#sgm-tab-frame"), tl = `Frame <b>${f}</b>${S.pin != null ? " <i>pinned</i>" : ""}`;
+  if (tab._h !== tl) { tab.innerHTML = tl; tab._h = tl; }
+}
+function headerOnly() {           // the frame tab label still follows the frame shown
+  const e = eff();
+  const f = (e === "partition" || e === "qpart" || e === "retrieval") && S.pin == null ? (e === "partition" ? focusFrame() : S.t) : curFocus();
+  focusNow = f;
+  header(f, "");
+  syncFocusPlane(f);
 }
 function syncFocusPlane(f) {
   if (!viewOK || !view) return;
@@ -1389,6 +1716,7 @@ function syncFocusPlane(f) {
 
 function draw2d() {
   if (!R || !IDX || !det(S.t)) return;
+  if ($(".sgm-frame").offsetParent === null) { draw2d.key = ""; headerOnly(); return; }   // phones: frame tab not shown
   const t = S.t, e = eff();
   const { g, w, h } = cvSetup();
   const key0 = draw2d.key;
@@ -1521,7 +1849,7 @@ async function fgalCodes(f) {
 }
 function ensureFgal(f) {
   if (fgal.f === f && (fgal.parent || fgal.loading)) { paintFgalUI(); return; }
-  startFgal(f, reduce ? 0 : 2600 / S.speed);
+  startFgal(f, reduce ? 0 : 2600 / rate());
 }
 let fgalTok = 0;
 async function startFgal(f, dur) {      // dur = 0: show the final partition at once

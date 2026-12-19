@@ -192,6 +192,53 @@ export function createView(host, opts) {
     axis.geometry = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(X(0) - 0.1, -h - 0.12, w), new THREE.Vector3(X(nFrames - 1) + 0.25, -h - 0.12, w)]);
   }
 
+  // ----------------------------------------------------------------- "SAM 3 reads now"
+  // The frames SAM 3's native memory reads at the current frame (given by the app): a translucent green card on each
+  // plane, a double outline, and one label at the largest group of them.
+  const S3 = 0x3f7a30;
+  const s3Fill = new THREE.Mesh(new THREE.BufferGeometry(),
+    new THREE.MeshBasicMaterial({ color: S3, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false }));
+  s3Fill.renderOrder = 1;
+  s3Fill.frustumCulled = false;
+  const s3Line = new THREE.LineSegments(new THREE.BufferGeometry(),
+    new THREE.LineBasicMaterial({ color: S3, transparent: true, opacity: 0.95, depthWrite: false }));
+  s3Line.renderOrder = 1;
+  s3Line.frustumCulled = false;
+  scene.add(s3Fill, s3Line);
+  let s3List = [], s3Key = "", s3On = true, s3At = -1;
+  function buildSam3() {
+    const n = s3List.length, h = GEO.PH / 2 * SP, w = GEO.PW / 2 * SP;
+    const fp = new Float32Array(n * 18), lp = [];
+    s3List.forEach((f, i) => {
+      const x = X(f);
+      fp.set([x, h, w, x, h, -w, x, -h, -w, x, h, w, x, -h, -w, x, -h, w], i * 18);
+      for (const s of [1, 1.06]) for (const p of rect(x, SP * s)) lp.push(...p);
+    });
+    s3Fill.geometry.dispose();
+    s3Fill.geometry = new THREE.BufferGeometry();
+    s3Fill.geometry.setAttribute("position", new THREE.BufferAttribute(fp, 3));
+    s3Line.geometry.dispose();
+    s3Line.geometry = new THREE.BufferGeometry();
+    s3Line.geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(lp), 3));
+    // label: above the middle of the largest run of nearby frames (frame 0, the conditioning frame, apart)
+    const rest = s3List.filter((f) => f > 0).sort((a, b) => a - b);
+    let best = null, cur = null;
+    for (const f of rest) {
+      if (cur && f - cur[cur.length - 1] <= 12) cur.push(f); else { cur = [f]; }
+      if (!best || cur.length > best.length || (cur.length === best.length && cur !== best && cur[0] < best[0])) best = cur;
+    }
+    s3At = best ? (best[0] + best[best.length - 1]) / 2 : s3List.length ? s3List[0] : -1;
+  }
+  function setSam3(list) {
+    const key = list.join(",");
+    if (key === s3Key) return;
+    s3Key = key;
+    s3List = list.slice();
+    buildSam3();
+    kick();
+  }
+  function showSam3() { s3Fill.visible = s3Line.visible = s3On; if (s3El) s3El.style.visibility = s3On ? "" : "hidden"; }
+
   // ----------------------------------------------------------------- nodes / edges / halos / anchors / links
   let run = null, nodes = null, N = 0;
   let sCur, sTgt, cCur, cTgt, nodePos, slotNode, nodeSlot;   // only visible nodes / edges are drawn (compacted each write)
@@ -526,6 +573,7 @@ export function createView(host, opts) {
     layoutHalos();
     layoutAnchors();
     buildLinks();
+    buildSam3();
     buildLabels();
   }
 
@@ -575,6 +623,7 @@ export function createView(host, opts) {
     kick();
   }
   function setLayerVisible(key, on) {
+    if (key === "sam3") { s3On = on; showSam3(); kick(); return; }
     const L = edgeLayers[key];
     if (L) { L.obj.visible = on; L.hl.visible = on; if (hov >= 0) setHover(hov, true); kick(); }
   }
@@ -582,7 +631,7 @@ export function createView(host, opts) {
   // ----------------------------------------------------------------- labels (HTML overlay)
   // label positions are functions of the layout, so a layout change only re-projects them;
   // the DOM is rebuilt only when the tick spacing changes
-  let labelEls = [], labelStep = 0, nowFrame = null, nowEl = null, nowLabel = "";
+  let labelEls = [], labelStep = 0, nowFrame = null, nowEl = null, nowLabel = "", s3El = null;
   const H = () => (GEO.PH / 2) * SP, W = () => (GEO.PW / 2) * SP;
   function buildLabels() {
     const want = Math.max(4, Math.min(11, Math.round(((nFrames - 1) * DX) / 2.4)));
@@ -605,6 +654,12 @@ export function createView(host, opts) {
     nowEl.className = "sgm-lab now";
     labelsEl.appendChild(nowEl);
     nowEl._tr = "";
+    s3El = document.createElement("span");
+    s3El.className = "sgm-lab s3";
+    s3El.textContent = "SAM 3 reads";
+    labelsEl.appendChild(s3El);
+    s3El._tr = "";
+    showSam3();
   }
   const v3 = new THREE.Vector3();
   function placeLabels(wPx, hPx) {
@@ -623,6 +678,17 @@ export function createView(host, opts) {
       if (nowEl.textContent !== nowLabel) nowEl.textContent = nowLabel;
       const tr = `translate(${Math.round(((v3.x + 1) / 2) * wPx)}px, ${Math.round(((1 - v3.y) / 2) * hPx)}px)`;
       if (nowEl._tr !== tr) { nowEl.style.transform = tr; nowEl._tr = tr; }
+    }
+    if (s3El) {
+      const d = s3At >= 0 && s3On ? "" : "none";
+      if (s3El._d !== d) { s3El.style.display = d; s3El._d = d; }
+      if (!d) {
+        // right behind "now" (steady tracking), the label sits above the "now" label instead of on it
+        const near = nowFrame != null && Math.abs(X(s3At) - X(nowFrame)) < 0.45;
+        v3.set(X(near ? nowFrame : s3At), (GEO.PH / 2) * SP * 1.06 + (near ? 0.62 : 0.16), 0).project(camera);
+        const tr = `translate(${Math.round(((v3.x + 1) / 2) * wPx)}px, ${Math.round(((1 - v3.y) / 2) * hPx)}px)`;
+        if (s3El._tr !== tr) { s3El.style.transform = tr; s3El._tr = tr; }
+      }
     }
   }
   function setNowLabel(s) { if (s !== nowLabel) { nowLabel = s; kick(); } }
@@ -854,9 +920,9 @@ export function createView(host, opts) {
   fitTo(0, nFrames - 1, true);
 
   return {
-    setRun, setState, setLayout, setLayerVisible, setActive, resize, setNowLabel, autoFit, setFocusImage,
+    setRun, setState, setLayout, setLayerVisible, setActive, resize, setNowLabel, autoFit, setFocusImage, setSam3,
     highlight: (i) => setHover(i ?? -1),
-    setSpeed: (x) => { pace = Math.min(4, Math.max(1, x || 1)); },
+    setSpeed: (x) => { pace = Math.min(8, Math.max(1, x || 1)); },
     resetView: (f0, f1) => { userMoved = false; fitTo(f0, f1); },
     renderOnce: kick,
     hasTex: (f) => !!hasTex[f],
