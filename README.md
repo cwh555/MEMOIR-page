@@ -17,7 +17,7 @@ If you find MEMOIR useful for your work, please cite:
 ```bibtex
 @inproceedings{chen2027memoir,
   title     = {{MEMOIR}: Region-Level Graph Memory for Long-Term Video Object Segmentation},
-  author    = {Chen, Wu Hsueh and Lin, Bor-Jiun and Wang, Chien-Yao and Lee, Chun-Yi},
+  author    = {Chen, Wu-Hsueh and Lin, Bor-Jiun and Wang, Chien-Yao and Lee, Chun-Yi},
   booktitle = {International Conference on Learning Representations (ICLR)},
   year      = {2027}
 }
