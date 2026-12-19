@@ -194,6 +194,8 @@ figcaption { color: var(--ink-2); font-size: .93rem; margin-top: 12px; line-heig
 .prop p { margin: 0; font-size: .86rem; line-height: 1.55; color: var(--ink-2); }
 .reach-legend { row-gap: 6px; }
 .reach-legend i.ring { background: none; border: 1.6px solid #5a3fc8; width: 9px; height: 9px; }
+.reach-legend i.box { background: #f1ece4; border: 1px solid #a39b90; border-radius: 2px; width: 10px; height: 12px; }
+.reach-legend i.box.miss { border: 2px solid #d0342c; }
 @media (max-width: 640px) { .mcar-panel { padding: 14px 12px 12px; } .reach-ctl input { width: 140px; } .reach-msg { min-height: 4.6em; } }
 
 /* results table header with the base-model switch */

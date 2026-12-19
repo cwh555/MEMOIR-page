@@ -74,6 +74,9 @@
     const C = { sam3: css("--c-sam3"), ours: css("--c-ours") };   // the chart palette (declared later in the file)
     const present = (s) => s < AWAY0 || s >= AWAY1;
     const found = { sam3: (s) => s < AWAY0, ours: present };
+    // tracked correctly: a mask while the target is in view, no mask while it is away. SAM 3 misses it from the return on.
+    const tracked = { sam3: (s) => s < AWAY1, ours: () => true };
+    const MISS = "#d0342c";
     const reads = (who, t) => {                               // {0} U TopK({t-1} U {s < t-1 : found})
       const o = [];
       for (let s = t - 1; s >= 1 && o.length < K; s--) if (s === t - 1 || found[who](s)) o.push(s);
@@ -98,8 +101,12 @@
         svgEl("rect", { x: x(s), y: rows.tgt, width: w, height: 10, rx: 1.5, fill: present(s) ? (fut ? "#e4ded5" : "#5c5650") : "none",
           stroke: present(s) ? "none" : "#cfc8bd", "stroke-dasharray": "2 2" }, svg);
         if (fut) continue;
-        svgEl("rect", { x: x(s), y: rows.sam3, width: w, height: RH, rx: 2, fill: r3.has(s) ? C.sam3 : "#f1ece4" }, svg);
-        svgEl("rect", { x: x(s), y: rows.ours, width: w, height: RH, rx: 2, fill: ro.has(s) ? C.sam3 : "#f1ece4" }, svg);
+        // fill: read now or not; outline: was this frame tracked correctly (red: the target was missed)
+        [["sam3", r3], ["ours", ro]].forEach(([who, rd]) => {
+          const ok = tracked[who](s), sw = ok ? 1 : (cw > 6 ? 2 : 1.4);
+          svgEl("rect", { x: x(s) + sw / 2, y: rows[who] + sw / 2, width: Math.max(0.5, w - sw), height: RH - sw, rx: 2,
+            fill: rd.has(s) ? C.sam3 : "#f1ece4", stroke: ok ? "#a39b90" : MISS, "stroke-width": sw }, svg);
+        });
         if (s >= 1 && s < t - K) {                         // left the recent window: region nodes in the graph
           const n = kept(t - s), rr = Math.min(4.4, cw / 2 - 0.3);
           for (let k = 0; k < n; k++) {
@@ -116,8 +123,8 @@
       msg.innerHTML = t < AWAY0
         ? "<b>Target in view.</b> Both read the first frame and the latest frames. Frames that leave the recent window become region nodes in MEMOIR's graph."
         : away ? "<b>Target away.</b> Frames without the target are not retained, so SAM&nbsp;3's window stays on the frames of the exit. MEMOIR's graph keeps growing; older frames keep fewer nodes under the budget."
-        : back ? "<b>Target back.</b> SAM&nbsp;3 reads only the exit frames and misses her. MEMOIR's unstable regions query the graph and retrieve her regions from before she left (ringed)."
-        : "<b>Afterwards.</b> SAM&nbsp;3, still missing the target, retains no new frames and stays on the exit. MEMOIR found her, so its window refills with current frames.";
+        : back ? "<b>Target back.</b> SAM&nbsp;3 reads only the exit frames and misses her (red outline). MEMOIR's unstable regions query the graph and retrieve her regions from before she left (ringed), so it tracks her again."
+        : "<b>Afterwards.</b> SAM&nbsp;3, still missing the target (red outline), retains no new frames and stays on the exit. MEMOIR found her, so its window refills with current frames.";
       slider.value = t;
     }
     const step = () => { t = t >= F - 1 ? 1 : t + 1; draw(); if (t === F - 1) { stop(); timer = setTimeout(play, 1800); } };
