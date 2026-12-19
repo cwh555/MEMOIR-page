@@ -27,6 +27,17 @@ VIDEO=sav_030268 OBJ=1 sbatch trace.sbatch paper
 OMP_NUM_THREADS=1 nice -n 19 /work/u2045749/env/venv/bin/python export_web.py
 ```
 
+The "SAM 3 reads now" layer of the 3D view (frame 0 plus the K = 6 most recent frames SAM 3's own memory keeps,
+Proposition 1 of the paper) comes from SAM 3's output masks of the same video and object, not from the trace:
+```bash
+nice -n 19 /work/u2045749/env/venv/bin/python export_sam3_masks.py   # writes static/data/sgm/sam3.json
+```
+It lists the frames where SAM 3 alone found the target (non-empty mask), which approximates the frames whose
+prediction passed SAM 3's memory selection; the page labels the layer as estimated from the masks.
+
+**Playback speeds** in the 3D section: the labels 0.5x to 8x each play at twice their value
+(`RATE` in `static/js/sgm/app.js`), so the default "2x" runs the beats at 4 times their listed durations.
+
 The job runs these steps in order:
 1. It exits before any GPU work if the frames, the annotations or the checkpoint are missing.
 2. It symlinks only `$VIDEO` (default `sav_029254`) into `$OUT_ROOT/dataset/sav_val/{JPEGImages_24fps,Annotations_6fps}/`,
