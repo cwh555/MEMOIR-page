@@ -770,7 +770,7 @@ function tourBeats() {
   add(() => `The Payload, these regions from before she left, is read by the frozen memory attention next to the native frames (green).`,
     async () => { await tourSet({ level: "pipeline", t: back, stage: "retrieve", rstep: "payload" }); });
   add(() => (mk ? `Result: SAM 3 alone misses her on return (J ${mk.sam3.toFixed(2)} at frame ${Math.round(mk.t * fps)}); with MEMOIR she is found (J ${mk.memoir.toFixed(2)}). No training: SAM 3 stays frozen.`
-    : `Result: SAM 3 alone misses her on return; with MEMOIR she is found. No training: SAM 3 stays frozen.`) + ` <a href="#videos">Watch both ↓</a>`,
+    : `Result: SAM 3 alone misses her on return; with MEMOIR she is found. No training: SAM 3 stays frozen.`) + ` <a href="#videos">Watch both ↑</a>`,
     async () => { await tourSet({ level: "pipeline", t: back, stage: "retrieve", rstep: "payload" }); });
   return B;
 }

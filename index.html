@@ -665,7 +665,7 @@
   (function () {
     var s = document.getElementById("sgm-viz");
     if (!s) return;
-    var go = function () { import("./static/js/sgm/app.js?v=202612192000").catch(function (e) { console.error(e); }); };
+    var go = function () { import("./static/js/sgm/app.js?v=202612192030").catch(function (e) { console.error(e); }); };
     if ("IntersectionObserver" in window) {
       var io = new IntersectionObserver(function (es) {
         if (es.some(function (e) { return e.isIntersecting; })) { io.disconnect(); go(); }
