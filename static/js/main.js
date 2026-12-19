@@ -754,12 +754,13 @@
 
   function drawGain() {
     const box = $("#chart-gain"), g = GAIN[segValue($("#seg-gain"))];
-    const W = box.clientWidth || 480, H = 260, L = 40, R = 8, T = 22, B = 40;
+    const W = box.clientWidth || 480, H = 260, L = 40, T = 22, B = 40, R = W < 420 ? 4 : 8;
     const lo0 = Math.min(0, ...g.lo), hi0 = Math.max(...g.hi);
     const st = niceStep(hi0 - lo0, 5);
     const lo = Math.floor(lo0 / st) * st, hi = Math.ceil(hi0 / st) * st;
     const Y = (v) => T + (hi - v) / (hi - lo) * (H - T - B);
     const bw = (W - L - R) / g.bins.length, Xc = (i) => L + bw * (i + 0.5);
+    const short = bw < 70;   // phones: bin labels drop the unit, values sit above the interval
     box.innerHTML = "";
     const s = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, height: H, role: "img", "aria-label": "Gain of MEMOIR over SAM 3 with 95% confidence intervals" }, box);
     for (let v = lo; v <= hi + 1e-9; v += st) {
@@ -768,15 +769,16 @@
     }
     svgEl("line", { x1: L, x2: W - R, y1: Y(0), y2: Y(0), stroke: "#9a9289", "stroke-width": 1.5, "stroke-dasharray": "4 4" }, s);
     text(s, 0, 6, "Δ " + g.what, "axis-t", "start");
-    text(s, L + (W - L - R) / 2, H - 6, g.axis, "axis-t", "middle");
+    text(s, L + (W - L - R) / 2, H - 6, short ? g.axis + " (s)" : g.axis, "axis-t", "middle");
     g.bins.forEach((n, i) => {
       const x = Xc(i);
       const hit = svgEl("rect", { x: x - bw / 2, y: T - 8, width: bw, height: H - T - B + 16, class: "hit" }, s);
       svgEl("line", { x1: x, x2: x, y1: Y(g.lo[i]), y2: Y(g.hi[i]), stroke: C.ciw, "stroke-width": 2.5, "stroke-linecap": "round" }, s);
       [g.lo[i], g.hi[i]].forEach((v) => svgEl("line", { x1: x - 6, x2: x + 6, y1: Y(v), y2: Y(v), stroke: C.ciw, "stroke-width": 2.5, "stroke-linecap": "round" }, s));
       svgEl("circle", { cx: x, cy: Y(g.d[i]), r: 6.5, fill: C.ours, stroke: "#fff", "stroke-width": 2 }, s);
-      text(s, x + 10, Y(g.d[i]), signed(g.d[i]), "val", "start");
-      text(s, x, H - B + 14, n, "row-l", "middle");
+      if (short) text(s, x, Y(g.hi[i]) - 10, signed(g.d[i]), "val", "middle");
+      else text(s, x + 10, Y(g.d[i]), signed(g.d[i]), "val", "start");
+      text(s, x, H - B + 14, short ? n.replace(" s", "") : n, "row-l", "middle");
       const html = `<b>${g.axis} ${n}</b><br>Δ ${g.what}: <b>${signed(g.d[i])}</b><br>95% CI [${fmt1(g.lo[i])}, ${fmt1(g.hi[i])}]`;
       hit.addEventListener("pointermove", (e) => showTip(html, e));
       hit.addEventListener("pointerleave", hideTip);
@@ -952,8 +954,14 @@
       hit.addEventListener("pointerleave", hide);
     });
     const rows = [0, 67, 250, 500, 1000, 1500, 2000, fMax].map((f) => MC.f.reduce((b, x, i) => Math.abs(x - f) < Math.abs(MC.f[b] - f) ? i : b, 0));
-    $("#table-chart-mem").innerHTML = tableHTML(["Frame", "GPU, SAM 3", "GPU, MEMOIR", "GPU, no budgets", "Graph tokens, MEMOIR", "Graph tokens, no budgets"],
-      rows.map((i) => [MC.f[i], gbs(MC.gpu.s[i]), gbs(MC.gpu.m[i]), gbs(MC.gpu.n[i]), compact(MC.tok.m[i]), compact(MC.tok.n[i])]));
+    // phones: two narrower tables (GPU memory, graph tokens) instead of one six-column table
+    $("#table-chart-mem").innerHTML = W < 560
+      ? `<p class="table-cap">GPU memory beyond weights and frames</p>` +
+        tableHTML(["Frame", "SAM 3", "MEMOIR", "no budgets"], rows.map((i) => [MC.f[i], gbs(MC.gpu.s[i]), gbs(MC.gpu.m[i]), gbs(MC.gpu.n[i])])) +
+        `<p class="table-cap">Memory tokens stored in the graph</p>` +
+        tableHTML(["Frame", "MEMOIR", "no budgets"], rows.map((i) => [MC.f[i], compact(MC.tok.m[i]), compact(MC.tok.n[i])]))
+      : tableHTML(["Frame", "GPU, SAM 3", "GPU, MEMOIR", "GPU, no budgets", "Graph tokens, MEMOIR", "Graph tokens, no budgets"],
+        rows.map((i) => [MC.f[i], gbs(MC.gpu.s[i]), gbs(MC.gpu.m[i]), gbs(MC.gpu.n[i]), compact(MC.tok.m[i]), compact(MC.tok.n[i])]));
   }
 
   const charts = { "chart-split": drawSplit, "chart-gain": drawGain, "chart-abl": drawAbl, "chart-riv": drawRiv, "chart-mem": drawMem };

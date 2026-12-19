@@ -30,7 +30,12 @@
 }
 
 * { box-sizing: border-box; }
-html { scroll-behavior: smooth; }
+/* Mobile: keep the browser from inflating text (Android font boosting, iOS landscape),
+   and never let one wide element widen the whole page. */
+html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body { overflow-x: clip; }
+video, canvas, svg, iframe { max-width: 100%; }
+code { overflow-wrap: anywhere; }
 body {
   margin: 0; color: var(--ink); background: var(--bg);
   font: 17px/1.62 "Source Sans 3", system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -122,9 +127,9 @@ figcaption { color: var(--ink-2); font-size: .93rem; margin-top: 12px; line-heig
 /* Wide screens: the slides share one grid cell, so the view is as tall as the tallest slide and every slide
    stretches to it; the step column stretches too, and the open step takes up what its neighbours leave. */
 .mcar { display: grid; grid-template-columns: minmax(0, 1fr) 318px; gap: 26px; align-items: stretch; margin-top: 8px; }
-.mcar-main { display: flex; flex-direction: column; }
-.mcar-view { display: grid; overflow: hidden; transition: height .3s ease; flex: 1 1 auto; }
-.mcar-slide { grid-area: 1 / 1; display: flex; flex-direction: column; transition: opacity .25s ease, visibility .25s; }
+.mcar-main { display: flex; flex-direction: column; min-width: 0; }
+.mcar-view { display: grid; grid-template-columns: minmax(0, 1fr); overflow: hidden; transition: height .3s ease; flex: 1 1 auto; }
+.mcar-slide { grid-area: 1 / 1; min-width: 0; display: flex; flex-direction: column; transition: opacity .25s ease, visibility .25s; }
 .mcar-slide:not(.on) { opacity: 0; visibility: hidden; }
 .mcar-slide > * { flex: 1 1 auto; margin: 0; }
 .mcar-slide > .figure.framed { display: flex; flex-direction: column; justify-content: center; }
@@ -221,7 +226,7 @@ figcaption { color: var(--ink-2); font-size: .93rem; margin-top: 12px; line-heig
 .gran-row b { font-variant-numeric: tabular-nums; text-align: right; font-weight: 600; font-size: .86rem; line-height: 1.25; }
 .gran-row b small { display: block; }
 @media (max-width: 640px) {
-  .mcar-panel.gran { grid-template-columns: 1fr; gap: 16px; }
+  .mcar-panel.gran { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .gran-fig { max-width: 240px; margin: 0 auto; }
   .gran-row { grid-template-columns: 6.6em minmax(0, 1fr) 6em; gap: 8px; }
 }
@@ -233,7 +238,7 @@ figcaption { color: var(--ink-2); font-size: .93rem; margin-top: 12px; line-heig
 .stat-l { font-size: .86rem; color: var(--ink-2); line-height: 1.35; }
 .stat:not(.muted) .stat-v { color: var(--orange-d); }
 .stat.muted .stat-v { color: var(--ink-3); }
-.stat-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin: 8px 0 36px; }
+.stat-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin: 8px 0 36px; }
 .table-note { text-wrap: pretty; }
 @media (min-width: 981px) {   /* four tiles in a row: every label on one line, sized to the narrowest tile */
   .stat-row .stat-l { white-space: nowrap; font-size: min(.83rem, 1.1vw); }
@@ -300,7 +305,7 @@ figcaption { color: var(--ink-2); font-size: .93rem; margin-top: 12px; line-heig
 .hero-vid .pane-tag.memoir { left: calc(100% * 552 / 1092 + 6px); }
 .hero-vid .hero-state { font-size: .72rem; bottom: 6px; padding: 2px 9px; }
 @media (max-width: 980px) {
-  .hero-aux { grid-template-columns: 1fr; justify-items: center; }
+  .hero-aux { grid-template-columns: minmax(0, 1fr); justify-items: center; }
   .hero-aux .hero-vid, .hero-cap { width: 100%; max-width: 440px; }
   .hero-aux .hero-vid { grid-area: 1 / 1; } .hero-cap { grid-area: 2 / 1; } .hero-aux .tldr { grid-area: 3 / 1; margin-top: 18px; }
 }
@@ -411,7 +416,7 @@ td.b { font-weight: 700; color: var(--ink); }
 td.u { text-decoration: underline; text-underline-offset: 3px; }
 td sup { color: var(--ink-3); }
 
-.results-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; margin-top: 36px; }
+.results-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 22px; margin-top: 36px; }
 .chart-card { border: 1px solid var(--line); border-radius: var(--radius); padding: 20px 22px 16px; background: #fff; min-width: 0; }
 .chart-card.wide { margin-top: 22px; }
 .chart-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px 18px; flex-wrap: wrap; }
@@ -431,11 +436,15 @@ td sup { color: var(--ink-3); }
 .chart .val { fill: var(--ink); font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .chart .val.dim { fill: var(--ink-3); font-weight: 500; }
 .chart .hit { fill: transparent; cursor: default; }
+/* labels that sit over grid and reference lines (row names drawn above the dots on phones) get a paper halo */
+#chart-abl text, #chart-riv text { paint-order: stroke; stroke: #fff; stroke-width: 3px; stroke-linejoin: round; }
 .chart .hit:hover, .chart .hit.hover { fill: rgba(224, 123, 57, .06); }
 .table-toggle { margin-top: 10px; border: 0; background: none; padding: 0; color: var(--blue); font: inherit; font-size: .84rem; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
-.chart-table { margin-top: 8px; }
+.chart-table { margin-top: 8px; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
 .chart-table table { font-size: .85rem; border: 1px solid var(--line); border-radius: 8px; }
 .chart-table th, .chart-table td { padding: 5px 10px; }
+.chart-table .table-cap { margin: 10px 0 4px; font-size: .85rem; font-weight: 600; color: var(--ink-2); }
+.chart-table .table-cap:first-child { margin-top: 0; }
 
 .tip { position: fixed; z-index: 60; pointer-events: none; background: #fff; color: var(--ink); border: 1px solid var(--line-2); border-radius: 10px; box-shadow: var(--shadow); padding: 8px 11px; font-size: .84rem; line-height: 1.45; max-width: 280px; }
 .tip[hidden] { display: none; }
@@ -451,14 +460,22 @@ td sup { color: var(--ink-3); }
 
 /* ---------- responsive ---------- */
 @media (max-width: 980px) {
-  .mcar { grid-template-columns: 1fr; gap: 14px; }
+  .mcar { grid-template-columns: minmax(0, 1fr); gap: 14px; }
   .mcar-slide { align-self: start; }
   .strip-btn { display: none; }
-  .results-grid { grid-template-columns: 1fr; }
-  .stat-row { grid-template-columns: repeat(2, 1fr); }
+  .results-grid { grid-template-columns: minmax(0, 1fr); }
+  .stat-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 640px) {
   .figure.framed { padding: 8px; }
+  .bib pre { padding-top: 46px; }   /* the Copy button sits above the first line, not on it */
+  /* tables fit the phone: headers and row names wrap, numbers stay whole; the box still scrolls if a table cannot fit */
+  .chart-table table { width: 100%; }
+  .chart-table th, .chart-table td:first-child { white-space: normal; }
+  .chart-table th, .chart-table td { padding: 5px 6px; }
+}
+@media (max-width: 360px) {
+  .chart-table th, .chart-table td { padding: 5px 4px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .mcar-view, .mcar-slide { transition: none; }
