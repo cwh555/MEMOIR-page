@@ -8,12 +8,17 @@ root of `main`.
 
 ## Layout
 
+Page order: title and teaser, Abstract, Video results, How it works, Inside the memory, Results, BibTeX. Layout rule:
+every figure and the controls that drive it fit one screen at 1366x657 and at 390x664; on phones the method steps
+become a row of chips, the player legend, Proposition 1 and the rest of the abstract open on request.
+
 ```text
 index.html                 the page
 static/css/style.css       styles (palette from the paper's figures)
 static/js/clips.js         list of video clips for the "Video results" player  <- edit this
 static/js/main.js          hero loop, method carousel (with the region-node, reachability and memory panels), video
-                           player, charts and tables, lightbox, BibTeX copy
+                           player, result deck (one chart card at a time), charts and tables, glossary popovers
+                           (<span class="gl" data-gl="KEY">), lightbox, BibTeX copy
 static/js/clip_scores.js   per-frame J of each clip from the masks it shows (tools/make_clip_scores.py): live score,
                            J strip and out-of-view spans in the player
 static/js/memory_curve.js  memory over the longest LVOSv2 video, paper Fig. 3 (tools/make_memory_curve.py)

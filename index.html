@@ -20,7 +20,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Source+Sans+3:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Source+Serif+4:opsz,wght@8..60,600;8..60,700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="static/css/style.css?v=202612191630">
+<link rel="stylesheet" href="static/css/style.css?v=202612191900">
 <link rel="stylesheet" href="static/css/sgm.css?v=202612191630">
 </head>
 <body>
@@ -48,7 +48,7 @@
         Video results</a>
       <a class="btn feature" href="#sgm-viz">
         <svg viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.6"><path d="M6 7l6-3 6 4M6 7l1 9 5 4 6-4V8M12 4v7l6-3M12 11l-5 5M12 11v9"/></g><g fill="currentColor"><circle cx="6" cy="7" r="2"/><circle cx="12" cy="4" r="2"/><circle cx="18" cy="8" r="2"/><circle cx="12" cy="11" r="2"/><circle cx="7" cy="16" r="2"/><circle cx="12" cy="20" r="2"/><circle cx="18" cy="16" r="2"/></g></svg>
-        Graph memory in 3D</a>
+        <span class="l-long">Graph memory in 3D</span><span class="l-short">Memory in 3D</span></a>
     </nav>
   </div>
 </header>
@@ -59,7 +59,8 @@
   <!-- Hero: a 5.5 s loop of the paper's Fig. 1 video at the target's return (cut from static/videos/sav-030268.mp4,
        middle band, commands in tools/VIDEOS.md). The paper figure opens from the caption. -->
   <figure class="figure">
-    <img width="1893" height="531" src="static/images/teaser.jpg" alt="MEMOIR versus SAM 3 at target reappearance" loading="eager" data-zoom>
+    <div class="teaser-scroll"><img width="1893" height="531" src="static/images/teaser.jpg" alt="MEMOIR versus SAM 3 at target reappearance" loading="eager" data-zoom></div>
+    <p class="swipe-hint">Swipe the figure sideways, or tap it to enlarge.</p>
     <figcaption><b>MEMOIR versus SAM 3 at target reappearance.</b> After an 8&nbsp;s absence, SAM&nbsp;3, which has no
       long-term memory, retains only stale frames from the exit at 8.2–8.7&nbsp;s that show merely a shoe, and the
       prediction fails (IoU&nbsp;=&nbsp;0.00). MEMOIR instead retrieves region-level evidence stored at 2.7–3.5&nbsp;s
@@ -75,12 +76,17 @@
         <span class="pane-tag memoir">+ MEMOIR</span>
         <span class="hero-state" aria-hidden="true"></span>
     </div>
-    <div class="tldr"><p>
+    <div class="tldr">
       <span class="tag">TL;DR</span>
-      MEMOIR stores a frozen SAM&nbsp;3's own memory tokens as <b>region nodes in a spatio-temporal graph</b>, exposes
-      them to the memory attention only where recent memory fails, and keeps the graph within fixed node and token
-      budgets. <b>No training, and the base model is unchanged.</b>
-    </p></div>
+      <ul>
+        <li><b>Problem.</b> SAM&nbsp;3 reads only its first frame and a few recent ones, so a target that stays away
+          long enough is gone from its memory when it returns.</li>
+        <li><b>Idea.</b> Keep SAM&nbsp;3's own memory tokens as <b>region nodes in a graph</b>; read them back only
+          where recent memory fails, within fixed budgets.</li>
+        <li><b>Result.</b> <b>+8.9</b> reappearance <i>J</i>&amp;<i>F</i> after more than 8&nbsp;s away, and better on
+          all four reappearance splits. No training; the base model is unchanged.</li>
+      </ul>
+    </div>
     <p class="hero-cap">The same return as video. <a href="#videos">More videos ↓</a></p>
   </div>
 </section>
@@ -92,6 +98,7 @@
     recent observations. Existing memory designs retain this history as whole frames within a bounded window and
     expose all of it to every prediction. Informative partial appearances therefore vanish with the discarded frames,
     and every prediction attends to the entire store regardless of what it requires.</p>
+  <button class="abs-more" type="button" aria-expanded="false">Read the full abstract</button>
   <p>To address this limitation, we propose Memory with Evidence Modeled On Interconnected Regions (MEMOIR), a graph
     memory that stores, maintains, and exposes historical evidence at the level of spatially coherent regions. MEMOIR
     organizes the region-level memories of a frozen SAM-style base model into a graph whose edges encode spatial,
@@ -104,6 +111,90 @@
     reappearance splits, where historical evidence determines the prediction.</p>
 </section>
 
+<section class="demo-band" id="videos">
+  <div class="container">
+    <h2 class="center">Video results</h2>
+    <p class="center lead">SAM&nbsp;3 and SAM&nbsp;3&nbsp;+&nbsp;MEMOIR on the same videos, played in sync. Hatched spans on the
+      timeline mark when the target is out of view; watch what happens when it comes back.</p>
+
+    <div class="demo">
+      <div class="viewer-col">
+        <div class="player" id="player" data-layout="split">
+          <!-- one video per clip: SAM 3 on the left, SAM 3 + MEMOIR on the right (always in sync) -->
+          <div class="stage">
+            <video muted playsinline preload="auto"></video>
+            <div class="half" data-side="sam3">
+              <div class="pane-tag sam3">SAM 3</div>
+              <div class="pane-score" data-score="sam3"></div>
+            </div>
+            <div class="half" data-side="memoir">
+              <div class="pane-tag memoir">SAM 3 + MEMOIR</div>
+              <div class="pane-score" data-score="memoir"></div>
+            </div>
+            <div class="pane-missing"></div>
+            <div class="stage-loading" aria-live="polite"><span>Loading video…</span><b><i></i></b></div>
+            <div class="player-status" id="status" aria-live="polite"></div>
+          </div>
+        </div>
+
+        <div class="transport">
+          <button class="icon play" id="btn-play" title="Play / pause (space)" aria-label="Play">
+            <svg class="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/></svg>
+            <svg class="i-pause" viewBox="0 0 24 24"><path d="M7 5h3.6v14H7zM13.4 5H17v14h-3.6z" fill="currentColor"/></svg>
+          </button>
+          <span class="time" id="t-cur">0:00.0</span>
+          <div class="timeline" id="timeline" role="slider" tabindex="0" aria-label="Seek" aria-valuemin="0">
+            <svg class="tl-spark" id="tl-spark" viewBox="0 0 1000 34" preserveAspectRatio="none" aria-hidden="true"></svg>
+            <div class="tl-cursor" id="tl-cursor"></div>
+            <div class="tl-track"></div>
+            <div class="tl-fill" id="tl-fill"></div>
+            <div class="tl-bands" id="tl-bands"></div>
+            <div class="tl-marks" id="tl-marks"></div>
+            <div class="tl-head" id="tl-head"></div>
+          </div>
+          <span class="time" id="t-dur">0:00.0</span>
+        </div>
+
+        <div class="controls">
+          <div class="seg" id="layout" role="tablist" aria-label="Layout">
+            <button data-layout="split" class="on"><span class="l-long">Side by side</span><span class="l-short">Both</span></button>
+            <button data-layout="sam3">SAM 3</button>
+            <button data-layout="memoir">MEMOIR</button>
+          </div>
+          <div class="seg" id="speed" role="tablist" aria-label="Playback speed">
+            <button data-rate="0.5">0.5×</button>
+            <button data-rate="1" class="on">1×</button>
+            <button data-rate="2">2×</button>
+            <button data-rate="4">4×</button>
+          </div>
+          <button class="btn small ghost" id="btn-jump">Jump to reappearance</button>
+          <a class="btn small ghost" id="btn-inside" href="#sgm-viz" hidden>See MEMOIR's memory at this return ↓</a>
+          <label class="switch"><input type="checkbox" id="loop" checked><span></span> Loop</label>
+        </div>
+        <details class="legend-box">
+          <summary>Legend</summary>
+          <div class="legend">
+            <span><i class="hatch"></i>target out of view</span>
+            <span><i class="mark"></i>return compared on the clip card</span>
+            <span><i class="jline"></i>MEMOIR <i class="jline dash"></i>SAM 3: per-frame <i>J</i> above the timeline (hover to read)</span>
+            <span><i>J</i> (top right): region similarity to the ground truth, on the 6&nbsp;fps scored frames</span>
+          </div>
+        </details>
+      </div>
+
+      <div class="clip-strip">
+        <button class="icon strip-btn prev" type="button" aria-label="Scroll videos left">
+          <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <div class="clips" id="clips" aria-label="Choose a video"></div>
+        <button class="icon strip-btn next" type="button" aria-label="Scroll videos right">
+          <svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+      </div>
+    </div>
+  </div>
+</section>
+
 <section class="container" id="method">
   <h2 class="center">How it works</h2>
   <p class="center lead">MEMOIR replaces only the memory payload that the frozen tracker's memory attention reads.
@@ -113,10 +204,12 @@
        indented entries are evidence for the step above them. -->
   <div class="mcar" id="mcar">
     <div class="mcar-main">
+    <p class="mcar-desc" aria-live="polite"></p>
     <div class="mcar-view">
       <div class="mcar-slide" data-slide="0">
         <figure class="figure framed">
           <img width="1793" height="1061" src="static/images/overview.jpg" alt="MEMOIR overview: SAM propagation with structured graph memory, query-conditioned graph retrieval, and budget-aware management" loading="lazy" data-zoom>
+          <button class="zoom-hint" type="button" data-zoom-src="static/images/overview.jpg">Enlarge</button>
           <figcaption><b>Overview.</b> <i>Top:</i> the frozen SAM-style base model follows its native prediction path, while
             QCGR replaces the memory payload, and each predicted frame enters the recency window on its way into graph
             memory. <i>Middle:</i> QCGR selects long-term evidence in one pass of Route, Retrieve and Readout.
@@ -127,12 +220,13 @@
         <div class="mcar-panel">
           <figure class="figure">
             <img width="1418" height="415" src="static/images/sgm.jpg" alt="Structured graph memory: feature grid, regions, and the region graph over time" loading="lazy" data-zoom>
+          <button class="zoom-hint" type="button" data-zoom-src="static/images/sgm.jpg">Enlarge</button>
             <figcaption><b>Structured graph memory.</b> Regions become nodes, linked by spatial and similarity edges within an
               observation and temporal edges across observations. Older observations keep fewer regions under the memory
               budget.</figcaption>
           </figure>
           <div class="facts">
-            <div><b>≈15</b><span>regions per frame, grown from the frame's own features by agglomeration (FGAL)</span></div>
+            <div><b>≈15</b><span>regions per frame, grown from the frame's own features by agglomeration (<span class="gl" data-gl="FGAL" tabindex="0">FGAL</span>)</span></div>
             <div><b>0</b><span>new features or trained parameters: a node keeps the tracker's native tokens and positions</span></div>
             <div><b>0.84%</b><span>of temporal edges join target and background on LVOSv2, vs. 10.1% for random links</span></div>
           </div>
@@ -166,8 +260,9 @@
         <div class="mcar-panel">
           <figure class="figure">
             <img width="1893" height="676" src="static/images/retrieval.jpg" alt="Route, Retrieve and Readout at target reappearance on LVOSv2" loading="lazy" data-zoom>
+          <button class="zoom-hint" type="button" data-zoom-src="static/images/retrieval.jpg">Enlarge</button>
             <figcaption><b>Inside one retrieval.</b> LVOSv2, target absent 72.8–114.2&nbsp;s, query at 124.7&nbsp;s.
-              <i>Route</i> selects unstable query regions, <i>Retrieve</i> spreads PPR relevance from seeds to target and
+              <i>Route</i> selects unstable query regions, <i>Retrieve</i> spreads <span class="gl" data-gl="PPR" tabindex="0">PPR</span> relevance from seeds to target and
               background regions 60–108&nbsp;s old, and <i>Readout</i> feeds them to the native memory attention. MEMOIR
               recovers the target (<i>J</i>&nbsp;=&nbsp;0.88); SAM&nbsp;3's recency window holds no view of it
               (<i>J</i>&nbsp;=&nbsp;0.00).</figcaption>
@@ -197,21 +292,22 @@
           <div class="reach-fig" id="reach-fig"></div>
           <p class="reach-msg" id="reach-msg" aria-live="polite"></p>
           <div class="chart-legend reach-legend">
-            <span><i style="background:var(--c-sam3)"></i>native memory read now</span>
-            <span><i style="background:var(--c-ours)"></i>target region in the graph</span>
-            <span><i style="background:#b9b2a6"></i>background region in the graph</span>
-            <span><i class="ring"></i>retrieved for the returning target</span>
-            <span><i class="box"></i>frame tracked correctly</span>
-            <span><i class="box miss"></i>target missed on that frame</span>
+            <span><i style="background:var(--c-sam3)"></i>read now (native memory)</span>
+            <span><i style="background:var(--c-ours)"></i>target region in graph</span>
+            <span><i style="background:#b9b2a6"></i>background region in graph</span>
+            <span><i class="ring"></i>retrieved at the return</span>
+            <span><i class="box"></i>tracked correctly</span>
+            <span><i class="box miss"></i>target missed</span>
           </div>
-          <div class="prop">
-            <p><b>Proposition&nbsp;1</b> (recency bound vs. retention). <b>(a)</b> SAM&nbsp;3 reads
+          <details class="prop" open>
+            <summary><b>Proposition&nbsp;1</b> (recency bound vs. retention)</summary>
+            <p> <b>(a)</b> SAM&nbsp;3 reads
               <i>S<sub>t</sub></i>&nbsp;=&nbsp;{0}&nbsp;∪&nbsp;Top<sub><i>K</i></sub>(<i>O<sub>t</sub></i>), <i>K</i>&nbsp;=&nbsp;6, where
               <i>O<sub>t</sub></i> holds frame <i>t</i>−1 and the earlier frames whose prediction passed its selection: a frame
               followed by <i>K</i> retained frames is never read again. <b>(b)</b> MEMOIR keeps at most
               <i>N</i><sub>max</sub> nodes, and a validated region stays accessible until utility-guided eviction or
               redundancy compaction removes it.</p>
-          </div>
+          </details>
         </div>
       </div>
       <div class="mcar-slide" data-slide="5" hidden>
@@ -247,10 +343,10 @@
       <button type="button" class="step" role="tab" data-go="0">
         <span class="step-head"><span class="step-num">0</span><h3>Overview</h3></span>
         <span class="step-body"><p>The frozen SAM&nbsp;3 tracker runs exactly as released. MEMOIR only changes which memory its memory attention
-          reads: SGM stores it, QCGR retrieves it, BAM keeps it bounded.</p></span>
+          reads: <span class="gl" data-gl="SGM">SGM</span> stores it, <span class="gl" data-gl="QCGR">QCGR</span> retrieves it, <span class="gl" data-gl="BAM">BAM</span> keeps it bounded.</p></span>
       </button>
       <button type="button" class="step" role="tab" data-go="1">
-        <span class="step-head"><span class="step-num">1</span><h3>Store regions <span class="abbr">SGM</span></h3></span>
+        <span class="step-head"><span class="step-num">1</span><h3>Store regions <span class="abbr gl" data-gl="SGM">SGM</span></h3></span>
         <span class="step-body"><p>Each predicted frame's memory tokens are split into spatially coherent regions. A region is a graph node that
           keeps its <b>native tokens</b>, linked by spatial, similarity and temporal edges into trajectories.</p></span>
       </button>
@@ -260,9 +356,9 @@
           the target; a region keeps them apart.</p><p>Switch the cut, or point at the frame to read any node.</p></span>
       </button>
       <button type="button" class="step" role="tab" data-go="3">
-        <span class="step-head"><span class="step-num">2</span><h3>Route, Retrieve, Read <span class="abbr">QCGR</span></h3></span>
+        <span class="step-head"><span class="step-num">2</span><h3>Route, Retrieve, Read <span class="abbr gl" data-gl="QCGR">QCGR</span></h3></span>
         <span class="step-body"><p>Stable regions read only the native memory; unstable ones, such as a target returning after absence, go to
-          the graph. Seeds matched in the frozen memory-attention space spread relevance by <b>Personalized
+          the graph. Seeds matched in the frozen memory-attention space spread relevance by <b class="gl" data-gl="PPR">Personalized
           PageRank</b>, and consolidation keeps one representative per redundant trajectory segment.</p></span>
       </button>
       <button type="button" class="step sub" role="tab" data-go="4">
@@ -272,7 +368,7 @@
           every earlier frame.</p><p>Play it, or drag to any frame.</p></span>
       </button>
       <button type="button" class="step" role="tab" data-go="5">
-        <span class="step-head"><span class="step-num">3</span><h3>Keep it bounded <span class="abbr">BAM</span></h3></span>
+        <span class="step-head"><span class="step-num">3</span><h3>Keep it bounded <span class="abbr gl" data-gl="BAM">BAM</span></h3></span>
         <span class="step-body"><p>Temporal validation, redundancy compaction and utility-guided eviction keep the graph within node and token
           budgets, retiring evidence by <b>usefulness rather than age</b>.</p></span>
       </button>
@@ -347,87 +443,6 @@
   <noscript><p class="note center">This interactive section needs JavaScript.</p></noscript>
 </section>
 
-<section class="demo-band" id="videos">
-  <div class="container">
-    <h2 class="center">Video results</h2>
-    <p class="center lead">SAM&nbsp;3 and SAM&nbsp;3&nbsp;+&nbsp;MEMOIR on the same videos, played in sync. Hatched spans on the
-      timeline mark when the target is out of view; watch what happens when it comes back.</p>
-
-    <div class="demo">
-      <div class="viewer-col">
-        <div class="player" id="player" data-layout="split">
-          <!-- one video per clip: SAM 3 on the left, SAM 3 + MEMOIR on the right (always in sync) -->
-          <div class="stage">
-            <video muted playsinline preload="auto"></video>
-            <div class="half" data-side="sam3">
-              <div class="pane-tag sam3">SAM 3</div>
-              <div class="pane-score" data-score="sam3"></div>
-            </div>
-            <div class="half" data-side="memoir">
-              <div class="pane-tag memoir">SAM 3 + MEMOIR</div>
-              <div class="pane-score" data-score="memoir"></div>
-            </div>
-            <div class="pane-missing"></div>
-            <div class="stage-loading" aria-live="polite"><span>Loading video…</span><b><i></i></b></div>
-            <div class="player-status" id="status" aria-live="polite"></div>
-          </div>
-        </div>
-
-        <div class="transport">
-          <button class="icon play" id="btn-play" title="Play / pause (space)" aria-label="Play">
-            <svg class="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/></svg>
-            <svg class="i-pause" viewBox="0 0 24 24"><path d="M7 5h3.6v14H7zM13.4 5H17v14h-3.6z" fill="currentColor"/></svg>
-          </button>
-          <span class="time" id="t-cur">0:00.0</span>
-          <div class="timeline" id="timeline" role="slider" tabindex="0" aria-label="Seek" aria-valuemin="0">
-            <svg class="tl-spark" id="tl-spark" viewBox="0 0 1000 34" preserveAspectRatio="none" aria-hidden="true"></svg>
-            <div class="tl-cursor" id="tl-cursor"></div>
-            <div class="tl-track"></div>
-            <div class="tl-fill" id="tl-fill"></div>
-            <div class="tl-bands" id="tl-bands"></div>
-            <div class="tl-marks" id="tl-marks"></div>
-            <div class="tl-head" id="tl-head"></div>
-          </div>
-          <span class="time" id="t-dur">0:00.0</span>
-        </div>
-
-        <div class="controls">
-          <div class="seg" id="layout" role="tablist" aria-label="Layout">
-            <button data-layout="split" class="on">Side by side</button>
-            <button data-layout="sam3">SAM 3</button>
-            <button data-layout="memoir">MEMOIR</button>
-          </div>
-          <div class="seg" id="speed" role="tablist" aria-label="Playback speed">
-            <button data-rate="0.5">0.5×</button>
-            <button data-rate="1" class="on">1×</button>
-            <button data-rate="2">2×</button>
-            <button data-rate="4">4×</button>
-          </div>
-          <button class="btn small ghost" id="btn-jump">Jump to reappearance</button>
-          <a class="btn small ghost" id="btn-inside" href="#sgm-viz" hidden>See MEMOIR's memory at this return ↑</a>
-          <label class="switch"><input type="checkbox" id="loop" checked><span></span> Loop</label>
-        </div>
-        <div class="legend">
-          <span><i class="hatch"></i>target out of view</span>
-          <span><i class="mark"></i>return compared on the clip card</span>
-          <span><i class="jline"></i>MEMOIR <i class="jline dash"></i>SAM 3: per-frame <i>J</i> above the timeline (hover to read)</span>
-          <span><i>J</i> (top right): per-frame region similarity to the ground truth, on the 6&nbsp;fps scored frames</span>
-        </div>
-      </div>
-
-      <div class="clip-strip">
-        <button class="icon strip-btn prev" type="button" aria-label="Scroll videos left">
-          <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        </button>
-        <div class="clips" id="clips" aria-label="Choose a video"></div>
-        <button class="icon strip-btn next" type="button" aria-label="Scroll videos right">
-          <svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        </button>
-      </div>
-    </div>
-  </div>
-</section>
-
 <section class="container" id="results">
   <h2 class="center">Results</h2>
 
@@ -494,8 +509,31 @@
     MOSEv2 over SAM&nbsp;2.1. The weaker native memory of SAM&nbsp;2.1 leaves more long-term evidence for retrieval to
     recover.</p>
 
-  <div class="results-grid">
-    <div class="chart-card">
+  <!-- One card at a time (static/js/main.js, "RESULT DECK"); a link to a card or to anything in it opens that tab. -->
+  <div class="deck" id="deck">
+    <div class="deck-tabs" role="tablist" aria-label="Result charts">
+      <button type="button" role="tab" data-deck="gain-card" aria-selected="true">Longer absence, larger gain</button>
+      <button type="button" role="tab" data-deck="split-card" aria-selected="false">Reappearance splits</button>
+      <button type="button" role="tab" data-deck="abl-card" aria-selected="false">What each part adds</button>
+      <button type="button" role="tab" data-deck="rivals" aria-selected="false">Other memory designs</button>
+    </div>
+    <div class="chart-card deck-panel" id="gain-card" role="tabpanel">
+      <div class="chart-head">
+        <div>
+          <h3>The longer the absence, the larger the gain</h3>
+          <p class="note">Gain of MEMOIR over SAM&nbsp;3 per bin, with 95% confidence interval.</p>
+        </div>
+        <div class="seg" id="seg-gain" role="tablist" aria-label="Grouping">
+          <button data-k="gap" class="on">Absence length</button>
+          <button data-k="len">Video length</button>
+        </div>
+      </div>
+      <div class="chart" id="chart-gain"></div>
+      <p class="note" id="note-gain"></p>
+      <button class="table-toggle" data-for="chart-gain">Show as table</button>
+      <div class="chart-table" id="table-chart-gain" hidden></div>
+    </div>
+    <div class="chart-card deck-panel" id="split-card" role="tabpanel" hidden>
       <div class="chart-head">
         <div>
           <h3>Absence and reappearance</h3>
@@ -512,80 +550,61 @@
       <button class="table-toggle" data-for="chart-split">Show as table</button>
       <div class="chart-table" id="table-chart-split" hidden></div>
     </div>
-
-    <div class="chart-card">
+    <div class="chart-card deck-panel" id="abl-card" role="tabpanel" hidden>
       <div class="chart-head">
         <div>
-          <h3>The longer the absence, the larger the gain</h3>
-          <p class="note">Gain of MEMOIR over SAM&nbsp;3 per bin, with 95% confidence interval.</p>
+          <h3>What each component contributes</h3>
+          <p class="note">One component replaced or removed at a time, under the same memory budget. The last row gives
+            SAM&nbsp;3 MEMOIR's read and storage budget as five extra full frames instead of a graph (Table&nbsp;R2).</p>
         </div>
-        <div class="seg" id="seg-gain" role="tablist" aria-label="Grouping">
-          <button data-k="gap" class="on">Absence length</button>
-          <button data-k="len">Video length</button>
+        <div class="chart-ctl">
+          <div class="seg" id="seg-abl-bench" role="tablist" aria-label="Benchmark">
+            <button data-k="savval">SA-V val</button>
+            <button data-k="savtest">SA-V test</button>
+            <button data-k="lvos">LVOSv2</button>
+            <button data-k="mose2" class="on">MOSEv2</button>
+          </div>
+          <div class="seg" id="seg-abl-metric" role="tablist" aria-label="Metric">
+            <button data-k="all" class="on">All</button>
+            <button data-k="d">Disappear</button>
+            <button data-k="r">Reappear</button>
+          </div>
         </div>
       </div>
-      <div class="chart" id="chart-gain"></div>
-      <p class="note" id="note-gain"></p>
-      <button class="table-toggle" data-for="chart-gain">Show as table</button>
-      <div class="chart-table" id="table-chart-gain" hidden></div>
+      <div class="chart-legend"><span><i class="line" style="background:var(--c-ours)"></i>full MEMOIR</span><span><i class="line dash" style="color:var(--c-sam3)"></i>SAM 3</span><span><i style="background:var(--c-var)"></i>variant</span></div>
+      <div class="chart" id="chart-abl"></div>
+      <button class="table-toggle" data-for="chart-abl">Show as table</button>
+      <div class="chart-table" id="table-chart-abl" hidden></div>
     </div>
-  </div>
-
-  <div class="chart-card wide" id="abl-card">
-    <div class="chart-head">
-      <div>
-        <h3>What each component contributes</h3>
-        <p class="note">One component replaced or removed at a time, under the same memory budget. The last row gives
-          SAM&nbsp;3 MEMOIR's read and storage budget as five extra full frames instead of a graph (Table&nbsp;R2).</p>
-      </div>
-      <div class="chart-ctl">
-        <div class="seg" id="seg-abl-bench" role="tablist" aria-label="Benchmark">
-          <button data-k="savval">SA-V val</button>
-          <button data-k="savtest">SA-V test</button>
-          <button data-k="lvos">LVOSv2</button>
-          <button data-k="mose2" class="on">MOSEv2</button>
+    <div class="chart-card deck-panel" id="rivals" role="tabpanel" hidden>
+      <div class="chart-head">
+        <div>
+          <h3>Other long-term memory designs on SAM&nbsp;3</h3>
+          <p class="note">Five memory designs for SAM-style tracking, each in its SAM&nbsp;3 implementation, all starting from
+            the same first-frame mask (Table&nbsp;R1).</p>
         </div>
-        <div class="seg" id="seg-abl-metric" role="tablist" aria-label="Metric">
-          <button data-k="all" class="on">All</button>
-          <button data-k="d">Disappear</button>
-          <button data-k="r">Reappear</button>
+        <div class="chart-ctl">
+          <div class="seg" id="seg-riv-bench" role="tablist" aria-label="Benchmark">
+            <button data-k="savval">SA-V val</button>
+            <button data-k="savtest">SA-V test</button>
+            <button data-k="lvos">LVOSv2</button>
+            <button data-k="mose2" class="on">MOSEv2</button>
+          </div>
+          <div class="seg" id="seg-riv-metric" role="tablist" aria-label="Metric">
+            <button data-k="all" class="on">All</button>
+            <button data-k="d">Disappear</button>
+            <button data-k="r">Reappear</button>
+          </div>
         </div>
       </div>
+      <div class="chart-legend"><span><i class="line" style="background:var(--c-ours)"></i>MEMOIR</span><span><i class="line dash" style="color:var(--c-sam3)"></i>SAM 3</span><span><i style="background:var(--c-var)"></i>other design</span></div>
+      <div class="chart" id="chart-riv"></div>
+      <p class="note">MEMOIR is the only design that improves on SAM&nbsp;3 on all four benchmarks. Some designs reach a
+        higher reappearance score, but every one of them falls below SAM&nbsp;3 on disappearance, by up to 26.4 points: they
+        report the target more often rather than recognize it better. Switch the metric to compare.</p>
+      <button class="table-toggle" data-for="chart-riv">Show as table</button>
+      <div class="chart-table" id="table-chart-riv" hidden></div>
     </div>
-    <div class="chart-legend"><span><i class="line" style="background:var(--c-ours)"></i>full MEMOIR</span><span><i class="line dash" style="color:var(--c-sam3)"></i>SAM 3</span><span><i style="background:var(--c-var)"></i>variant</span></div>
-    <div class="chart" id="chart-abl"></div>
-    <button class="table-toggle" data-for="chart-abl">Show as table</button>
-    <div class="chart-table" id="table-chart-abl" hidden></div>
-  </div>
-
-  <div class="chart-card wide" id="rivals">
-    <div class="chart-head">
-      <div>
-        <h3>Other long-term memory designs on SAM&nbsp;3</h3>
-        <p class="note">Five memory designs for SAM-style tracking, each in its SAM&nbsp;3 implementation, all starting from
-          the same first-frame mask (Table&nbsp;R1).</p>
-      </div>
-      <div class="chart-ctl">
-        <div class="seg" id="seg-riv-bench" role="tablist" aria-label="Benchmark">
-          <button data-k="savval">SA-V val</button>
-          <button data-k="savtest">SA-V test</button>
-          <button data-k="lvos">LVOSv2</button>
-          <button data-k="mose2" class="on">MOSEv2</button>
-        </div>
-        <div class="seg" id="seg-riv-metric" role="tablist" aria-label="Metric">
-          <button data-k="all" class="on">All</button>
-          <button data-k="d">Disappear</button>
-          <button data-k="r">Reappear</button>
-        </div>
-      </div>
-    </div>
-    <div class="chart-legend"><span><i class="line" style="background:var(--c-ours)"></i>MEMOIR</span><span><i class="line dash" style="color:var(--c-sam3)"></i>SAM 3</span><span><i style="background:var(--c-var)"></i>other design</span></div>
-    <div class="chart" id="chart-riv"></div>
-    <p class="note">MEMOIR is the only design that improves on SAM&nbsp;3 on all four benchmarks. Some designs reach a
-      higher reappearance score, but every one of them falls below SAM&nbsp;3 on disappearance, by up to 26.4 points: they
-      report the target more often rather than recognize it better. Switch the metric to compare.</p>
-    <button class="table-toggle" data-for="chart-riv">Show as table</button>
-    <div class="chart-table" id="table-chart-riv" hidden></div>
   </div>
 </section>
 
@@ -632,6 +651,6 @@
 <script src="static/js/clip_scores.js?v=202612190027"></script>
 <script src="static/js/memory_curve.js?v=202612190027"></script>
 <script src="static/js/granularity.js?v=202612190027"></script>
-<script src="static/js/main.js?v=202612191630"></script>
+<script src="static/js/main.js?v=202612191900"></script>
 </body>
 </html>

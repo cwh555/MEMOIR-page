@@ -279,6 +279,8 @@
     const slides = $$(".mcar-slide", car), dots = $$(".mcar-dots [data-go]", car), steps = $$(".steps [data-go]", car);
     const N = slides.length;                 // step i shows slide i
     const wide = matchMedia("(min-width: 981px)");   // figure beside the steps
+    const desc = $(".mcar-desc", car);
+    const reduceMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
     let cur = 0;
     function go(i, focusIn) {
       cur = (i + N) % N;
@@ -296,6 +298,13 @@
         b.tabIndex = on ? 0 : -1;
         if (on && focusIn === list) b.focus();
       }));
+      // narrow screens: the open step's text sits under the chip row, and its chip scrolls into view
+      const sb = steps.find((b) => +b.dataset.go === cur), body = sb && $(".step-body", sb);
+      if (desc) desc.innerHTML = body ? body.innerHTML : "";
+      if (!wide.matches && sb) {
+        const row = sb.parentElement, rr = row.getBoundingClientRect(), br = sb.getBoundingClientRect();
+        row.scrollTo({ left: row.scrollLeft + br.left - rr.left - (rr.width - br.width) / 2, behavior: reduceMotion() ? "auto" : "smooth" });
+      }
       car.dispatchEvent(new CustomEvent("mcar:show", { detail: cur }));
     }
     // a link to something on a slide (e.g. #memory-curve) opens that slide
@@ -313,14 +322,23 @@
       const b = e.target.closest("[data-go]");
       if (!b) return;
       go(+b.dataset.go);
-      // narrow screens: the figure is above the step list; bring it back into view if it scrolled away
-      if (!wide.matches && b.classList.contains("step") && view.getBoundingClientRect().top < 0)
-        view.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
     });
     [dots, steps].forEach((list) => list.forEach((b) => b.addEventListener("keydown", (e) => {
       if (e.key === "ArrowRight" || e.key === "ArrowLeft") { go(cur + (e.key === "ArrowRight" ? 1 : -1), list); e.preventDefault(); }
     })));
     const view = $(".mcar-view", car);
+    // touch screens: a horizontal swipe on the figure moves to the next or previous slide
+    let sx = null, sy = 0;
+    view.addEventListener("touchstart", (e) => {
+      sx = e.touches.length === 1 && !e.target.closest("input, canvas, select, .chart") ? e.touches[0].clientX : null;
+      if (sx !== null) sy = e.touches[0].clientY;
+    }, { passive: true });
+    view.addEventListener("touchend", (e) => {
+      if (sx === null) return;
+      const t = e.changedTouches[0], dx = t.clientX - sx, dy = t.clientY - sy;
+      sx = null;
+      if (Math.abs(dx) > 60 && Math.abs(dy) < 45) go(cur + (dx < 0 ? 1 : -1));
+    }, { passive: true });
     // Wide screens: the shared grid cell is as tall as the tallest slide by itself (CSS), so switching never moves
     // the page. Narrow screens: the active slide's height, animated by CSS.
     function fit() {
@@ -329,14 +347,6 @@
     wide.addEventListener ? wide.addEventListener("change", fit) : wide.addListener(fit);
     if ("ResizeObserver" in window) { const ro = new ResizeObserver(fit); slides.forEach((s) => ro.observe(s)); }
     else addEventListener("resize", fit);
-    // swipe on touch screens
-    let x0 = null;
-    view.addEventListener("touchstart", (e) => { x0 = e.touches[0].clientX; }, { passive: true });
-    view.addEventListener("touchend", (e) => {
-      if (x0 == null) return;
-      const dx = e.changedTouches[0].clientX - x0; x0 = null;
-      if (Math.abs(dx) > 50) go(cur + (dx < 0 ? 1 : -1));
-    });
     if (!openFor(location.hash.slice(1))) go(0);
   })();
 
@@ -380,7 +390,11 @@
       $(".t", b).textContent = c.title;
       if (c.desc) $(".d", b).textContent = c.desc;
       $(".chip", b).textContent = c.dataset || "";
-      b.addEventListener("click", () => loadClip(i));
+      b.addEventListener("click", () => {
+        loadClip(i);
+        const r = player.getBoundingClientRect();
+        if (r.top < 0) player.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+      });
       box.appendChild(b);
     });
   }
@@ -691,6 +705,95 @@
   if (clips.length) { renderCards(); loadClip(0); stripButtons(); }
   else $("#videos").hidden = true;
 
+  /* ============================================================ RESULT DECK */
+  // One chart card at a time; a link to a card or to anything inside it opens that card.
+  (() => {
+    const deck = $("#deck");
+    if (!deck) return;
+    const tabs = $$(".deck-tabs [data-deck]", deck), panels = $$(".deck-panel", deck);
+    function show(id, focus) {
+      tabs.forEach((b) => {
+        const on = b.dataset.deck === id;
+        b.setAttribute("aria-selected", String(on)); b.tabIndex = on ? 0 : -1;
+        if (on && focus) b.focus();
+      });
+      panels.forEach((p) => { p.hidden = p.id !== id; });
+    }
+    tabs.forEach((b, i) => {
+      b.setAttribute("aria-controls", b.dataset.deck);
+      b.addEventListener("click", () => show(b.dataset.deck));
+      b.addEventListener("keydown", (e) => {
+        if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+        show(tabs[(i + (e.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length].dataset.deck, true); e.preventDefault();
+      });
+    });
+    const openFor = (id) => {
+      const el = id && document.getElementById(id), p = el && el.closest(".deck-panel");
+      if (!p) return false;
+      show(p.id); return true;
+    };
+    document.addEventListener("click", (e) => {
+      const a = e.target.closest('a[href^="#"]');
+      if (!a || !openFor(a.getAttribute("href").slice(1))) return;
+      e.preventDefault();
+      deck.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+      history.replaceState(null, "", a.getAttribute("href"));
+    });
+    show(tabs[0].dataset.deck);
+    if (location.hash) openFor(location.hash.slice(1));
+  })();
+
+  /* ======================================================= SMALL DISCLOSURES */
+  // The player legend is open on wide screens; Proposition 1 is closed on phones; phones read the abstract's first paragraph.
+  (() => {
+    const wideQ = matchMedia("(min-width: 981px)"), phoneQ = matchMedia("(max-width: 640px)");
+    const lgd = $(".legend-box"), prop = $(".prop");
+    const set = () => { if (lgd) lgd.open = wideQ.matches; if (prop) prop.open = !phoneQ.matches; };
+    set();
+    [wideQ, phoneQ].forEach((q) => (q.addEventListener ? q.addEventListener("change", set) : q.addListener(set)));
+    const more = $(".abs-more");
+    if (more) more.addEventListener("click", () => { $("#abstract").classList.add("open"); more.setAttribute("aria-expanded", "true"); });
+  })();
+
+  /* =============================================================== GLOSSARY */
+  // Any <span class="gl" data-gl="KEY"> (here or written by the 3D replay) shows its definition: hover or focus with a
+  // mouse or keyboard, tap on touch screens.
+  (() => {
+    const G = {
+      SGM: "<b>Structured Graph Memory (SGM)</b><br>Stores each frame's memory tokens as region nodes, linked by spatial, similarity and temporal edges.",
+      QCGR: "<b>Query-Conditioned Graph Retrieval (QCGR)</b><br>Route, Retrieve, Read: brings long-term evidence from the graph only for the query regions that recent memory cannot support.",
+      BAM: "<b>Budget-Aware Management (BAM)</b><br>Keeps the graph within node and token budgets by temporal validation, redundancy compaction and utility-guided eviction.",
+      FGAL: "<b>Feature-guided agglomeration (FGAL)</b><br>Cuts a frame's grid of memory tokens into spatially coherent regions by merging neighbouring cells with similar features. Nothing is trained.",
+      PPR: "<b>Personalized PageRank (PPR)</b><br>Spreads relevance from the seed nodes along the graph's edges, so evidence connected to a good match is retrieved with it.",
+      Anchor: "<b>Anchor</b><br>A bounded summary of the older nodes evicted from one trajectory, kept so that their persistent appearance stays reachable.",
+      Route: "<b>Route</b><br>Measures how stable each query region has been over the last frames; only unstable regions, such as a returning target, query the graph.",
+      Seeds: "<b>Seeds</b><br>The graph nodes that best match a routed query region in the frozen memory-attention space; PPR starts from them.",
+      Payload: "<b>Payload</b><br>The memory tokens handed to the frozen memory attention: the native recent memory plus what was retrieved.",
+      FIFO: "<b>Short FIFO</b><br>SAM 3's window of its most recent frames; a frame leaving it enters MEMOIR's graph.",
+    };
+    let on = null, lastPointer = "mouse";
+    const show = (el) => {
+      const html = G[el.dataset.gl];
+      if (!html) return;
+      const r = el.getBoundingClientRect();
+      showTip(html, { clientX: r.left - 6, clientY: r.bottom - 8 });
+      on = el;
+    };
+    const hide = () => { if (on) { on = null; hideTip(); } };
+    const term = (t) => (t && t.closest ? t.closest(".gl[data-gl]") : null);
+    document.addEventListener("pointerdown", (e) => { lastPointer = e.pointerType || "mouse"; }, true);
+    document.addEventListener("pointerover", (e) => { const el = term(e.target); if (el && e.pointerType === "mouse") show(el); });
+    document.addEventListener("pointerout", (e) => { const el = term(e.target); if (el && el === on && !el.contains(e.relatedTarget)) hide(); });
+    document.addEventListener("focusin", (e) => { const el = term(e.target); if (el) show(el); });
+    document.addEventListener("focusout", (e) => { if (on && e.target === on) hide(); });
+    document.addEventListener("click", (e) => {
+      const el = term(e.target);
+      if (el && lastPointer !== "mouse") { if (on === el) hide(); else show(el); }
+      else if (!el) hide();
+    });
+    addEventListener("scroll", hide, { passive: true });
+  })();
+
   /* ================================================================= CHARTS */
   const C = { sam3: css("--c-sam3"), ours: css("--c-ours"), variant: css("--c-var"), ciw: "#eaa676", rail: "#d4ccbf" };
 
@@ -801,16 +904,16 @@
   const FULL = { savval: [82.9, 84.2, 63.9], savtest: [83.5, 84.0, 63.6], lvos: [89.2, 67.1, 79.1], mose2: [62.4, 65.2, 46.7] };
   const BASE = { savval: [81.8, 82.6, 61.5], savtest: [83.0, 83.2, 62.8], lvos: [87.9, 67.2, 75.4], mose2: [60.0, 64.4, 42.7] };
   const ABL = [
-    { g: "Memory unit", n: "Frame-level units", v: { savval: [81.8, 84.7, 60.5], savtest: [83.0, 83.9, 62.5], lvos: [88.4, 67.5, 76.7], mose2: [60.8, 64.8, 44.2] } },
-    { g: "Memory unit", n: "Grid units (6×6)", v: { savval: [82.4, 84.3, 62.1], savtest: [83.5, 84.0, 63.7], lvos: [88.8, 67.9, 77.9], mose2: [61.6, 63.9, 45.7] } },
-    { g: "Retrieval", n: "w/o routing", v: { savval: [82.7, 84.6, 62.5], savtest: [83.4, 84.3, 63.7], lvos: [88.6, 66.6, 77.5], mose2: [61.9, 63.7, 45.9] } },
-    { g: "Retrieval", n: "w/o consolidation", v: { savval: [81.9, 83.0, 62.9], savtest: [82.8, 81.9, 63.0], lvos: [87.5, 64.7, 78.0], mose2: [60.6, 61.5, 45.1] } },
-    { g: "Retrieval", n: "w/o graph (similarity only)", v: { savval: [80.5, 80.5, 61.1], savtest: [81.6, 79.1, 62.1], lvos: [86.0, 60.1, 77.0], mose2: [59.7, 61.3, 43.5] } },
-    { g: "Retrieval", n: "similarity in place of PPR", v: { savval: [82.6, 84.3, 62.7], savtest: [82.6, 82.3, 62.4], lvos: [87.7, 65.9, 78.0], mose2: [61.1, 63.2, 45.3] } },
-    { g: "Management", n: "w/o temporal validation", v: { savval: [82.3, 84.1, 62.9], savtest: [83.1, 83.0, 63.8], lvos: [88.5, 66.4, 77.8], mose2: [61.9, 64.5, 45.8] } },
-    { g: "Management", n: "w/o redundancy compaction", v: { savval: [82.6, 84.3, 63.1], savtest: [83.4, 84.2, 63.9], lvos: [88.8, 67.5, 78.5], mose2: [61.9, 64.3, 45.9] } },
-    { g: "Management", n: "FIFO deletion (by age)", v: { savval: [82.8, 84.4, 62.6], savtest: [82.5, 82.6, 62.0], lvos: [88.6, 66.6, 78.2], mose2: [61.8, 64.6, 45.5] } },
-    { g: "Same budget, no graph", n: "SAM 3 + 5 older full frames", v: { savval: [81.5, 82.7, 61.1], savtest: [82.9, 83.0, 62.5], lvos: [88.6, 67.3, 77.2], mose2: [60.0, 63.3, 44.1] } }
+    { g: "Memory unit", n: "Frame-level units", s: "Frame units", v: { savval: [81.8, 84.7, 60.5], savtest: [83.0, 83.9, 62.5], lvos: [88.4, 67.5, 76.7], mose2: [60.8, 64.8, 44.2] } },
+    { g: "Memory unit", n: "Grid units (6×6)", s: "Grid 6×6", v: { savval: [82.4, 84.3, 62.1], savtest: [83.5, 84.0, 63.7], lvos: [88.8, 67.9, 77.9], mose2: [61.6, 63.9, 45.7] } },
+    { g: "Retrieval", n: "w/o routing", s: "No routing", v: { savval: [82.7, 84.6, 62.5], savtest: [83.4, 84.3, 63.7], lvos: [88.6, 66.6, 77.5], mose2: [61.9, 63.7, 45.9] } },
+    { g: "Retrieval", n: "w/o consolidation", s: "No consolidation", v: { savval: [81.9, 83.0, 62.9], savtest: [82.8, 81.9, 63.0], lvos: [87.5, 64.7, 78.0], mose2: [60.6, 61.5, 45.1] } },
+    { g: "Retrieval", n: "w/o graph (similarity only)", s: "No graph", v: { savval: [80.5, 80.5, 61.1], savtest: [81.6, 79.1, 62.1], lvos: [86.0, 60.1, 77.0], mose2: [59.7, 61.3, 43.5] } },
+    { g: "Retrieval", n: "similarity in place of PPR", s: "No PPR", v: { savval: [82.6, 84.3, 62.7], savtest: [82.6, 82.3, 62.4], lvos: [87.7, 65.9, 78.0], mose2: [61.1, 63.2, 45.3] } },
+    { g: "Management", n: "w/o temporal validation", s: "No validation", v: { savval: [82.3, 84.1, 62.9], savtest: [83.1, 83.0, 63.8], lvos: [88.5, 66.4, 77.8], mose2: [61.9, 64.5, 45.8] } },
+    { g: "Management", n: "w/o redundancy compaction", s: "No compaction", v: { savval: [82.6, 84.3, 63.1], savtest: [83.4, 84.2, 63.9], lvos: [88.8, 67.5, 78.5], mose2: [61.9, 64.3, 45.9] } },
+    { g: "Management", n: "FIFO deletion (by age)", s: "Delete by age", v: { savval: [82.8, 84.4, 62.6], savtest: [82.5, 82.6, 62.0], lvos: [88.6, 66.6, 78.2], mose2: [61.8, 64.6, 45.5] } },
+    { g: "Same budget, no graph", n: "SAM 3 + 5 older full frames", s: "+5 full frames", v: { savval: [81.5, 82.7, 61.1], savtest: [82.9, 83.0, 62.5], lvos: [88.6, 67.3, 77.2], mose2: [60.0, 63.3, 44.1] } }
   ];
   // Paper Table R1: other long-term memory designs, each in its SAM 3 implementation, under the same protocol
   const RIVALS = [
@@ -829,7 +932,8 @@
     const b = segValue($(`#seg-${id}-bench`)), m = segValue($(`#seg-${id}-metric`)), mi = MI[m];
     const full = FULL[b][mi], base = BASE[b][mi];
     const W = box.clientWidth || 900, narrow = W < 560;
-    const L = narrow ? 12 : 222, R = 58, T = narrow ? 46 : 30, rowH = narrow ? 44 : 30, grpH = 26;
+    // phones: short names left of the plot, one line per row (the tooltip and the table give the full names)
+    const L = narrow ? 112 : 222, R = narrow ? 46 : 58, T = narrow ? 46 : 30, rowH = narrow ? 28 : 27, grpH = narrow ? 24 : 24, DX = narrow ? 40 : 50;
     const vals = ABL.map((r) => r.v[b][mi]).concat([full, base]);
     const st = niceStep(Math.max(...vals) - Math.min(...vals) + 1, 6);
     const lo = Math.floor((Math.min(...vals) - 0.4) / st) * st, hi = Math.ceil((Math.max(...vals) + 0.4) / st) * st;
@@ -842,7 +946,7 @@
       svgEl("line", { x1: X(v), x2: X(v), y1: T - 4, y2: H - 2, class: "grid" }, s);
       text(s, X(v), T - 12, (Math.round(v * 10) / 10).toString(), "axis-t", "middle");
     }
-    text(s, W - R + 50, T - 12, id === "riv" ? "Δ ours" : "Δ full", "axis-t", "end");
+    text(s, W - R + DX, T - 12, id === "riv" ? "Δ ours" : "Δ full", "axis-t", "end");
     // reference lines
     svgEl("line", { x1: X(base), x2: X(base), y1: T - 4, y2: H - 2, stroke: C.sam3, "stroke-width": 2, "stroke-dasharray": "5 4" }, s);
     svgEl("line", { x1: X(full), x2: X(full), y1: T - 4, y2: H - 2, stroke: C.ours, "stroke-width": 2.5 }, s);
@@ -851,14 +955,14 @@
       text(s, 0, y + grpH / 2 + 2, gname, "grp-l");
       y += grpH;
       ABL.filter((r) => r.g === gname).forEach((r) => {
-        const v = r.v[b][mi], cy = narrow ? y + 31 : y + rowH / 2;
+        const v = r.v[b][mi], cy = y + rowH / 2;
         const hit = svgEl("rect", { x: 0, y, width: W, height: rowH, class: "hit" }, s);
-        text(s, 12, narrow ? y + 11 : cy, r.n, "row-l");
+        text(s, narrow ? 4 : 12, cy, narrow ? (r.s || r.n) : r.n, narrow ? "row-l sm" : "row-l");
         svgEl("line", { x1: X(full), x2: X(v), y1: cy, y2: cy, stroke: C.rail, "stroke-width": 2.5 }, s);
         svgEl("circle", { cx: X(v), cy, r: 6, fill: C.variant, stroke: "#fff", "stroke-width": 2 }, s);
         const right = v >= full;
         text(s, X(v) + (right ? 10 : -10), cy, fmt1(v), "val dim", right ? "start" : "end");
-        text(s, W - R + 50, cy, signed(v - full), "val", "end");
+        text(s, W - R + DX, cy, signed(v - full), "val", "end");
         const html = `<b>${r.n}</b><br>${BENCH[b]} · ${MNAME[m]}<br>${key(C.variant)}${what} ${fmt1(v)}<br>${key(C.ours)}full MEMOIR ${fmt1(full)} (Δ ${signed(v - full)})<br>${key(C.sam3)}SAM 3 ${fmt1(base)} (Δ ${signed(v - base)})`;
         hit.addEventListener("pointermove", (e) => showTip(html, e));
         hit.addEventListener("pointerleave", hideTip);
@@ -899,7 +1003,7 @@
     const box = $("#chart-mem");
     if (!MC || !box) return;
     const W = box.clientWidth || 900, two = W >= 720, gap = 40;
-    const pw = two ? (W - gap) / 2 : W, ph = two ? 250 : 220;
+    const pw = two ? (W - gap) / 2 : W, ph = two ? 250 : 185;
     const H = two ? ph : 2 * ph + 24;
     const L = 46, R = two ? 92 : 86, T = 28, B = 26, n = MC.f.length, fMax = MC.f[n - 1];
     box.innerHTML = "";
