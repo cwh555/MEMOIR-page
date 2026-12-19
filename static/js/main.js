@@ -810,7 +810,7 @@
     const G = {
       SGM: "<b>Structured Graph Memory (SGM)</b><br>Stores each frame's memory tokens as region nodes, linked by spatial, similarity and temporal edges.",
       QCGR: "<b>Query-Conditioned Graph Retrieval (QCGR)</b><br>Route, Retrieve, Read: brings long-term evidence from the graph only for the query regions that recent memory cannot support.",
-      BAM: "<b>Budget-Aware Management (BAM)</b><br>Keeps the graph within node and token budgets by temporal validation, redundancy compaction and utility-guided eviction.",
+      BAM: "<b>Budget-Aware Graph Memory Management (BAM)</b><br>Keeps the graph within node and token budgets by temporal validation, redundancy compaction and utility-guided eviction.",
       FGAL: "<b>Feature-guided agglomeration (FGAL)</b><br>Cuts a frame's grid of memory tokens into spatially coherent regions by merging neighbouring cells with similar features. Nothing is trained.",
       PPR: "<b>Personalized PageRank (PPR)</b><br>Spreads relevance from the seed nodes along the graph's edges, so evidence connected to a good match is retrieved with it.",
       Anchor: "<b>Anchor</b><br>A bounded summary of the older nodes evicted from one trajectory, kept so that their persistent appearance stays reachable.",

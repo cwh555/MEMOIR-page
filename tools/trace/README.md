@@ -38,6 +38,13 @@ prediction passed SAM 3's memory selection; the page labels the layer as estimat
 **Playback speeds** in the 3D section: the labels 0.5x to 8x each play at twice their value
 (`RATE` in `static/js/sgm/app.js`), so the default "2x" runs the beats at 4 times their listed durations.
 
+**Guided tour.** It starts from the prompt over the 3D view (shown until the visitor uses the app), the toolbar
+button, any element of the page with the attribute `data-sgm-tour`, or the address `#tour`; the bootstrap at the end
+of `index.html` queues such a request until `app.js` has loaded. The prompt's "~N min" is computed from the beats at
+the current speed. Finishing, closing or skipping the tour stores `memoir-sgm-tour` in `localStorage`, after which
+only the toolbar button offers it (clear that key to see the prompt again). The region tiles of the Seeds to Payload
+steps are cut from the same `static/images/sgm/fNNN.jpg` and `regions/cNNN.bin` as the node tooltips: no extra data.
+
 The job runs these steps in order:
 1. It exits before any GPU work if the frames, the annotations or the checkpoint are missing.
 2. It symlinks only `$VIDEO` (default `sav_029254`) into `$OUT_ROOT/dataset/sav_val/{JPEGImages_24fps,Annotations_6fps}/`,
