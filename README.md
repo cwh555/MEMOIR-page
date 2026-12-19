@@ -4,7 +4,7 @@
 
 <a href="https://cwh555.github.io/MEMOIR-page/"><img src="static/images/og.jpg" width="80%" alt="MEMOIR project page"></a>
 
-<p><b><a href="https://cwh555.github.io/MEMOIR-page/">Open the project page</a></b> &nbsp;·&nbsp; <a href="https://github.com/cwh555/MEMOIR">Code</a> &nbsp;·&nbsp; Paper (coming soon)</p>
+<p><b><a href="https://cwh555.github.io/MEMOIR-page/">Open the project page</a></b> &nbsp;·&nbsp; <a href="https://github.com/cwh555/MEMOIR">Code</a> &nbsp;·&nbsp; <a href="https://openreview.net/forum?id=9kGzeI4Wgn">Paper (OpenReview)</a></p>
 
 </div>
 
