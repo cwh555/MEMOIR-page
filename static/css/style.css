@@ -67,6 +67,9 @@ main > section:first-child { padding-top: 30px; }
   display: inline-block; padding: 4px 14px; border-radius: 999px; font-weight: 700; font-size: .85rem;
   letter-spacing: .06em; color: var(--orange-d); background: rgba(255, 255, 255, .75); border: 1px solid var(--orange-l);
 }
+.head { margin: 0; font: inherit; }
+.head > .title, .head > .subtitle { display: block; }
+.visually-colon { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .title { margin: 12px 0 4px; font: 700 clamp(3rem, 8vw, 4.6rem)/1 "Source Serif 4", Georgia, serif; letter-spacing: .03em; }
 .brand {
   background: linear-gradient(100deg, #8a3e0c 0%, var(--orange-d) 35%, var(--orange) 100%);

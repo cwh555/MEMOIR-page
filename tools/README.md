@@ -79,3 +79,11 @@ GitHub Pages lets browsers cache files for 10 minutes. `index.html` loads the CS
 suffix; bump it whenever those files change (e.g. `sed -i -E 's/\?v=[0-9]+/?v='$(date +%Y%m%d%H%M)'/g' index.html`)
 so visitors get the new files immediately. A hard reload (Cmd+Shift+R) also bypasses the cache.
 
+
+## Search engines
+
+`index.html` carries a canonical URL, schema.org `ScholarlyArticle` data (JSON-LD) and Google Scholar style
+`citation_*` tags; `sitemap.xml` lists the page. When the paper or code becomes public: add the links to the hero
+buttons, `citation_pdf_url` (and `"sameAs": [arXiv, OpenReview, code]` in the JSON-LD), and update `<lastmod>` in
+`sitemap.xml`. Google Search Console (URL-prefix property `https://cwh555.github.io/MEMOIR-page/`) verifies with the
+HTML file it offers, placed in the repository root next to `index.html`.
