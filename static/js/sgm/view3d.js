@@ -50,7 +50,10 @@ export function createView(host, opts) {
   const cvs = renderer.domElement;
   controls.touches = { ONE: null, TWO: THREE.TOUCH.DOLLY_ROTATE };
   cvs.style.touchAction = "pan-y";
-  cvs.addEventListener("touchstart", () => { cvs.style.touchAction = "none"; }, { passive: true });
+  cvs.addEventListener("touchstart", (e) => {
+    cvs.style.touchAction = "none";
+    if (e.touches.length > 1) e.preventDefault();     // a second finger: the gesture is the graph's, not a page scroll
+  }, { passive: false });
   const touchesOff = (e) => { if (!e.touches.length) cvs.style.touchAction = "pan-y"; };
   cvs.addEventListener("touchend", touchesOff, { passive: true });
   cvs.addEventListener("touchcancel", touchesOff, { passive: true });

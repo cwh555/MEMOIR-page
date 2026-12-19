@@ -352,7 +352,7 @@ function buildUI() {
   segLevel.innerHTML = Object.entries(LEVELS).map(([k, v]) =>
     `<button type="button" data-k="${k}" aria-pressed="${k === S.level}" class="${k === S.level ? "on" : ""}">${v.name}</button>`).join("");
   segLevel.addEventListener("click", (e) => {
-    const b = e.target.closest("button"); if (!b) return;
+    const b = e.target.closest("button"); if (!b || b.dataset.k === S.level) return;
     userTook();
     setLevel(b.dataset.k);
   });
@@ -923,6 +923,7 @@ async function startTour(land) {
   hideStart(false);
   T.on = true;
   T.paused = false;
+  T.i = 0;
   T.beats = tourBeats();
   root.classList.add("sgm-touring");
   $(".sgm-tour").hidden = false;

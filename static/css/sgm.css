@@ -5,7 +5,7 @@
    right under the 3D view; phones put the side panel behind two tabs and the counts / legend behind the (i) button. */
 
 /* a link to #sgm-viz lands on the app, not on the heading above it (app.js sets the exact --sgm-lead) */
-#sgm-viz { --sgm-lead0: 210px; scroll-margin-top: calc(-1 * var(--sgm-lead, var(--sgm-lead0))); }   /* lead0: measured estimate until app.js loads */
+#sgm-viz { --sgm-lead0: 232px; scroll-margin-top: calc(-1 * var(--sgm-lead, var(--sgm-lead0))); }   /* lead0: measured estimate until app.js loads */
 #sgm-viz .sgm-app { --sgm-chrome: 150px; border: 1px solid var(--line); border-radius: var(--radius); background: #fff; padding: 10px 14px; box-shadow: 0 1px 2px rgba(60, 45, 30, .04); }
 
 #sgm-viz .lead .sgm-src { display: block; margin-top: 2px; font-size: .78rem; color: var(--ink-3); }
@@ -260,8 +260,13 @@
   .sgm-info { grid-area: info; overflow: visible; }
   .sgm-jumps { order: 6; }
 }
+@media (min-width: 641px) and (max-width: 760px) {    /* the five view buttons and the tour button share one row */
+  .sgm-top .seg button { padding: 5px 6px; font-size: .82rem; }
+  .sgm-tourbtn .lg { display: none; }
+  .sgm-tourbtn .sh { display: inline; }
+}
 @media (max-width: 640px) {
-  #sgm-viz { --sgm-lead0: 308px; }
+  #sgm-viz { --sgm-lead0: 310px; }
   #sgm-viz .sgm-app { padding: 8px 8px 10px; margin: 0 -8px; }
   .sgm-top { gap: 8px; }
   /* the five views in a native select, the tour button in its own place beside it */
