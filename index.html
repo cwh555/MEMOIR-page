@@ -21,7 +21,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Source+Sans+3:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Source+Serif+4:opsz,wght@8..60,600;8..60,700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="static/css/style.css?v=202612191900">
-<link rel="stylesheet" href="static/css/sgm.css?v=202612192000">
+<link rel="stylesheet" href="static/css/sgm.css?v=202612201200">
 </head>
 <body>
 
@@ -378,16 +378,16 @@
 
 <section class="container" id="sgm-viz" aria-labelledby="sgm-title">
   <h2 class="center" id="sgm-title">Inside the memory</h2>
-  <p class="center lead">A replay of MEMOIR's own memory, recorded while it tracked the dancer of SA-V val video
-    sav_030268 (526 frames at 24&nbsp;fps, paper configuration): the video of Fig.&nbsp;1 and the first clip in
-    <a href="#videos">Video results</a>. The dancer leaves the view for about 8&nbsp;s and comes back at frame 390.
-    Every node, edge, score and payload below is read from that run.</p>
+  <p class="center lead">A replay of MEMOIR's own memory, recorded while it tracked the dancer in an SA-V video
+    (526 frames, 22&nbsp;s): the video of Fig.&nbsp;1 and the first clip in <a href="#videos">Video results</a>.
+    The dancer leaves the view for about 8&nbsp;s and comes back at frame 390. Every node, edge, score and payload
+    below is read from that run. <small class="sgm-src">(SA-V val video sav_030268, 24&nbsp;fps, paper configuration)</small></p>
 
   <div class="sgm-app">
     <div class="sgm-top">
       <div class="sgm-levwrap"><div class="seg sgm-levels" role="group" aria-label="Detail level"></div></div>
       <button type="button" class="sgm-tourbtn" aria-label="Guided tour: what the paper does, in 11 short steps" title="A guided tour of this run">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/></svg>Tour</button>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/></svg><span class="lg">Guided tour</span><span class="sh">Tour</span></button>
     </div>
     <div class="sgm-capwrap">
       <p class="sgm-caption" id="sgm-caption"></p>
@@ -416,12 +416,19 @@
           </div>
         </div>
         <div class="sgm-legend"></div>
-        <p class="sgm-hint">Drag to rotate · scroll to zoom · right-drag to pan</p>
+        <p class="sgm-hint">Drag to rotate · click, then scroll to zoom · right-drag to pan</p>
         <p class="sgm-3d-msg">Loading the recorded trace…</p>
+        <div class="sgm-start" hidden>
+          <div class="sgm-startcard" role="group" aria-label="Guided tour">
+            <button type="button" class="sgm-startgo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/></svg>Guided tour <span class="sgm-startmin"></span></button>
+            <p class="sgm-startsub"></p>
+            <button type="button" class="sgm-startskip">or explore on your own</button>
+          </div>
+        </div>
         <div class="sgm-tour" role="region" aria-label="Guided tour" hidden>
           <p class="sgm-tourtxt" aria-live="polite"></p>
           <div class="sgm-tournav">
-            <span class="sgm-tourcnt"></span>
+            <span class="sgm-tourcnt"><b></b><small class="sgm-tourwait" aria-live="polite"></small></span>
             <button type="button" class="sgm-tprev">‹ Back</button>
             <button type="button" class="sgm-tnext">Next ›</button>
             <button type="button" class="sgm-texit" aria-label="Exit the tour" title="Exit the tour (Esc)">✕</button>
@@ -436,6 +443,7 @@
           <button type="button" role="tab" id="sgm-tab-frame" data-tab="frame" aria-selected="false">Frame</button>
         </div>
         <div class="sgm-ctl"></div>
+        <p class="sgm-stepnote" aria-live="polite"></p>
         <div class="sgm-fhead"><span class="ttl"></span>
           <button type="button" class="sgm-unpin" hidden aria-label="Follow the current frame again">follow current ✕</button></div>
         <div class="sgm-frame"><canvas class="sgm-canvas" aria-label="Current frame with its regions"></canvas></div>
@@ -661,11 +669,32 @@
 <div class="tip" id="tip" hidden></div>
 
 <script>
-  /* "Inside the memory": load the 3D section (ES modules, three.js) only when it comes near the viewport. */
+  /* "Inside the memory": load the 3D section (ES modules, three.js) only when it comes near the viewport.
+     A "Guided tour" link anywhere on the page (attribute data-sgm-tour) or the address #tour brings the app into view
+     and starts its tour: the request waits in MEMOIR_SGM_TOUR until app.js has loaded (and is sent as
+     memoir:sgm-tour once it has). Without JavaScript such a link just lands on its href (#sgm-viz). */
   (function () {
     var s = document.getElementById("sgm-viz");
     if (!s) return;
-    var go = function () { import("./static/js/sgm/app.js?v=202612192030").catch(function (e) { console.error(e); }); };
+    var started = false;
+    var go = function () {
+      if (started) return;
+      started = true;
+      import("./static/js/sgm/app.js?v=202612201200").catch(function (e) { console.error(e); });
+    };
+    var tour = function () {
+      window.MEMOIR_SGM_TOUR = true;
+      s.scrollIntoView({ block: "start" });     // lands on the app itself (scroll-margin-top in sgm.css)
+      go();
+      window.dispatchEvent(new CustomEvent("memoir:sgm-tour"));
+    };
+    document.addEventListener("click", function (e) {
+      var a = e.target.closest && e.target.closest("[data-sgm-tour]");
+      if (!a || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      tour();
+    });
+    if (location.hash === "#tour") tour();
     if ("IntersectionObserver" in window) {
       var io = new IntersectionObserver(function (es) {
         if (es.some(function (e) { return e.isIntersecting; })) { io.disconnect(); go(); }

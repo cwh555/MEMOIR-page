@@ -44,6 +44,27 @@ export function createView(host, opts) {
   controls.maxDistance = 220;
   controls.zoomSpeed = 0.9;
 
+  // Touch: one finger scrolls the page (touch-action: pan-y; it does nothing to the graph, which would otherwise tilt
+  // with every scroll before the browser takes the gesture over); two fingers turn the graph and pinch to zoom. While
+  // a finger is down the canvas takes no page panning, so a two-finger drag turns the graph rather than the page.
+  const cvs = renderer.domElement;
+  controls.touches = { ONE: null, TWO: THREE.TOUCH.DOLLY_ROTATE };
+  cvs.style.touchAction = "pan-y";
+  cvs.addEventListener("touchstart", () => { cvs.style.touchAction = "none"; }, { passive: true });
+  const touchesOff = (e) => { if (!e.touches.length) cvs.style.touchAction = "pan-y"; };
+  cvs.addEventListener("touchend", touchesOff, { passive: true });
+  cvs.addEventListener("touchcancel", touchesOff, { passive: true });
+  // Mouse wheel: zooms once the view has been clicked or dragged (until the pointer leaves it), or with Ctrl / Cmd held
+  // (a trackpad pinch sends Ctrl + wheel); otherwise the wheel scrolls the page, so a reader scrolling past is not caught.
+  let engaged = false;
+  cvs.addEventListener("pointerdown", (e) => { if (e.pointerType === "mouse") engaged = true; });
+  cvs.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") engaged = false; });
+  host.addEventListener("wheel", (e) => {
+    if (engaged || e.ctrlKey || e.metaKey) return;
+    e.stopPropagation();             // never reaches OrbitControls, which would cancel the page scroll
+    opts.onWheelPass?.();
+  }, { capture: true, passive: true });
+
   // ----------------------------------------------------------------- layout (time spacing, node spread)
   const nFrames = index.num_frames;
   {
@@ -673,20 +694,34 @@ export function createView(host, opts) {
         if (L.tr !== tr) { L.el.style.transform = tr; L.tr = tr; }
       }
     }
+    let nx = 0, ny = 0, nowOn = false;
     if (nowFrame != null && nowEl) {
       v3.set(X(nowFrame), (GEO.PH / 2) * SP + 0.16, 0).project(camera);
-      if (nowEl.textContent !== nowLabel) nowEl.textContent = nowLabel;
-      const tr = `translate(${Math.round(((v3.x + 1) / 2) * wPx)}px, ${Math.round(((1 - v3.y) / 2) * hPx)}px)`;
+      if (nowEl.textContent !== nowLabel) { nowEl.textContent = nowLabel; nowEl._w = 0; }
+      nx = Math.round(((v3.x + 1) / 2) * wPx); ny = Math.round(((1 - v3.y) / 2) * hPx);
+      nowOn = !!nowLabel;
+      const tr = `translate(${nx}px, ${ny}px)`;
       if (nowEl._tr !== tr) { nowEl.style.transform = tr; nowEl._tr = tr; }
     }
     if (s3El) {
       const d = s3At >= 0 && s3On ? "" : "none";
       if (s3El._d !== d) { s3El.style.display = d; s3El._d = d; }
       if (!d) {
-        // right behind "now" (steady tracking), the label sits above the "now" label instead of on it
-        const near = nowFrame != null && Math.abs(X(s3At) - X(nowFrame)) < 0.45;
-        v3.set(X(near ? nowFrame : s3At), (GEO.PH / 2) * SP * 1.06 + (near ? 0.62 : 0.16), 0).project(camera);
-        const tr = `translate(${Math.round(((v3.x + 1) / 2) * wPx)}px, ${Math.round(((1 - v3.y) / 2) * hPx)}px)`;
+        v3.set(X(s3At), (GEO.PH / 2) * SP * 1.06 + 0.16, 0).project(camera);
+        let sx = Math.round(((v3.x + 1) / 2) * wPx), sy = Math.round(((1 - v3.y) / 2) * hPx);
+        if (nowOn) {
+          // the two pills collide on screen (SAM 3's window is right behind "now", or the view looks along the time
+          // axis): "SAM 3 reads" moves above "now". Boxes follow the margins of .sgm-lab.now / .s3 in sgm.css.
+          if (!nowEl._w) { nowEl._w = nowEl.offsetWidth; nowEl._h = nowEl.offsetHeight; }
+          if (!s3El._w) { s3El._w = s3El.offsetWidth; s3El._h = s3El.offsetHeight; }
+          const n0 = nx - 14, n1 = n0 + nowEl._w, s0 = sx - s3El._w / 2, s1 = s0 + s3El._w, pad = 4;
+          const nt = ny - 18, st = sy - 18;
+          if (s0 < n1 + pad && s1 > n0 - pad && st < nt + nowEl._h + pad && st + s3El._h > nt - pad) {
+            sx = Math.round(n0 + nowEl._w / 2);
+            sy = ny - nowEl._h - pad;
+          }
+        }
+        const tr = `translate(${sx}px, ${sy}px)`;
         if (s3El._tr !== tr) { s3El.style.transform = tr; s3El._tr = tr; }
       }
     }
@@ -696,7 +731,15 @@ export function createView(host, opts) {
   // ----------------------------------------------------------------- camera
   // fitTo(f0, f1): frame the planes f0..f1 (and the Anchor bank when f0 is 0) in the free area of the canvas
   let fitKey = "", userMoved = false, camAnim = null;
-  controls.addEventListener("start", () => { userMoved = true; camAnim = null; });
+  // the camera is the user's once a drag or pinch has moved it (a touch that turns into a page scroll has not)
+  let grabbed = false;
+  controls.addEventListener("start", () => { grabbed = true; });
+  controls.addEventListener("end", () => { grabbed = false; });
+  controls.addEventListener("change", () => {
+    if (!grabbed || userMoved) return;
+    userMoved = true; camAnim = null;
+    opts.onUserMove?.();
+  });
   function fitTo(f0, f1, instant) {
     f1 = Math.min(nFrames - 1, f1 ?? nFrames - 1);
     f0 = Math.max(0, Math.min(f0 ?? 0, f1));
@@ -925,6 +968,7 @@ export function createView(host, opts) {
     setSpeed: (x) => { pace = Math.min(8, Math.max(1, x || 1)); },
     resetView: (f0, f1) => { userMoved = false; fitTo(f0, f1); },
     renderOnce: kick,
+    get userMoved() { return userMoved; },
     hasTex: (f) => !!hasTex[f],
     get domElement() { return renderer.domElement; },
   };

@@ -12,7 +12,7 @@ const reduce = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)
 const HEX = {
   orange: 0xe07b39, orangeD: 0xb5581c, orangeL: 0xf8b384, peach: 0xfdf1e6, green: 0x4f8a3c, greenD: 0x2f5a22,
   greenL: 0x7fae6a, indigo: 0x5a3fc8, blue: 0x1f4ea8, blueL: 0x9db3e0, ink: 0x23272d, slate: 0x8d97a5, dim: 0xd3ccc1,
-  dim2: 0xe2ddd4, red: 0xb3261e, plane: 0xb9b0a3, grayB: 0xb4b9c2,
+  dim2: 0xe2ddd4, red: 0xb3261e, plane: 0xb9b0a3, grayB: 0xb4b9c2, ink2: 0x4a4f57, ink3: 0x7a7d83,
 };
 const css = (h) => "#" + h.toString(16).padStart(6, "0");
 const toLin = (c) => (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
@@ -190,34 +190,48 @@ const nodeR = (R, i, ntok) => {
 };
 
 // ------------------------------------------------------------------------------------------- UI state
+// Captions and step texts spell out each term at its first use (the glossary in main.js explains the wrapped terms).
 const LEVELS = {
-  pipeline: { name: "Full pipeline",
-    cap: "One tracking step at a time, in MEMOIR's own order. Before frame t is segmented, the frame leaving the Short FIFO is admitted to the graph (Insert), BAM keeps the graph within budget (Manage), FGAL splits frame t into regions (Partition) and QCGR builds the memory frame t reads (Retrieve: Route, Retrieve, Read)." },
-  growth: { name: "Graph growth",
-    cap: "Every tracked frame is split into regions, and each region becomes a node once the frame leaves the recency window (the Short FIFO). Scrub or play to watch nodes, spatial edges and temporal links accumulate along the time axis." },
-  partition: { name: "Frame partition",
-    cap: "FGAL groups the 72×72 grid of SAM 3 memory tokens into spatially coherent regions. It merges neighbouring cells in order of feature distance, so many regions grow at once; each final region becomes one graph node." },
-  retrieval: { name: "Region retrieval",
-    cap: "QCGR answers one query frame in a single pass: Route sends only unstable regions to the graph, Retrieve seeds Personalized PageRank with direct matches, and Read consolidates trajectories and assembles the payload." },
-  management: { name: "Management",
-    cap: "After each insertion, BAM validates new nodes temporally, compacts redundant trajectory segments, evicts low-utility units into their Anchor and downsamples background tokens, keeping the graph within its node and token budgets." },
+  pipeline: { name: "Full pipeline", short: "Pipeline",
+    cap: "One tracking step at a time, in MEMOIR's own order. Before frame t is segmented, the frame leaving the Short FIFO (the few most recent frames SAM 3 keeps whole) is admitted to the graph (Insert), Budget-Aware Graph Memory Management (BAM) keeps the graph within budget (Manage), feature-guided agglomeration (FGAL) splits frame t into regions (Partition) and Query-Conditioned Graph Retrieval (QCGR) builds the memory frame t reads (Retrieve: Route, Retrieve, Read)." },
+  growth: { name: "Graph growth", short: "Growth",
+    cap: "Every tracked frame is split into regions, and each region becomes a node of the Structured Graph Memory (SGM) once its frame leaves the Short FIFO (the few most recent frames SAM 3 keeps whole). Scrub or play to watch nodes, spatial edges and temporal links accumulate along the time axis." },
+  partition: { name: "Frame partition", short: "Partition",
+    cap: "Feature-guided agglomeration (FGAL) groups the 72×72 grid of SAM 3 memory tokens into spatially coherent regions. It merges neighbouring cells in order of feature distance, so many regions grow at once; each final region becomes one graph node." },
+  retrieval: { name: "Region retrieval", short: "Retrieval",
+    cap: "Query-Conditioned Graph Retrieval (QCGR) answers one query frame in a single pass: Route sends to the graph only the regions that recent memory does not cover, Retrieve seeds Personalized PageRank (PPR) with direct matches, and Read consolidates trajectories and assembles the payload." },
+  management: { name: "Management", short: "Management",
+    cap: "After each insertion, Budget-Aware Graph Memory Management (BAM) validates new nodes temporally, compacts redundant trajectory segments, evicts low-utility units into their Anchor (a bounded summary per trajectory) and downsamples background tokens, keeping the graph within its node and token budgets." },
 };
+// [key, button, lead (one line above the frame: what the picture shows), text (below: how it works)]
 const RSTEPS = [
-  ["route", "Route", "Temporal stability of each query region: the median, over the last 10 frames, of its best IoU with any region there. Regions below τ<sub>route</sub> = 0.8 are unstable and routed to the graph; stable ones read only the native memory."],
-  ["seeds", "Seeds", "Direct relevance (Avg-MaxSim) of graph nodes to the routed regions, matched with the frozen memory-attention projections. The 10 best nodes become PPR seeds (indigo rings)."],
-  ["ppr", "PPR", "Personalized PageRank spreads relevance from the seeds along spatial and temporal edges: p ← αr + (1−α)Pᵀp with α = 0.5, 10 iterations. Colour and size follow relevance (log scale)."],
-  ["extract", "Extract", "Nodes are taken in order of PPR relevance until the retrieval node or token budget is exhausted (orange). Nodes whose frame is already in the native memory (Middle or Short) are excluded (green): that frame reaches the payload without PPR."],
-  ["consolidate", "Consolidate", "Trajectory-level consolidation keeps one representative per redundant trajectory segment: a node covers the retrieved nodes of its trajectory with temporal path affinity C(i, j) ≥ τ<sub>con</sub>. Lines join covered nodes (light) to their representative."],
-  ["payload", "Payload", "What the frozen memory attention reads: the native recency memory (green: conditioning, Middle and Short frames), the Graph-LT regions retrieved through PPR (orange) and the Anchor summaries (blue diamonds), plus object pointers."],
+  ["route", "Route", "Which query regions does recent memory not cover? Unstable regions (orange) go to the graph; stable ones (green) do not.",
+    "A query region is stable when, in at least half of the last 10 frames, some region overlaps it with IoU ≥ τ<sub>route</sub> = 0.8 (the routing threshold). Unstable regions, such as a target that has just come back, are routed to the graph; stable ones read only SAM 3's native memory."],
+  ["seeds", "Seeds", "The 10 seeds: the graph regions that match the routed query regions best, each cut out of its own frame.",
+    "Direct relevance (Avg-MaxSim) of graph nodes to the routed regions, matched with the frozen memory-attention projections. The 10 best nodes become Personalized PageRank (PPR) seeds (indigo rings)."],
+  ["ppr", "PPR", "The most relevant graph regions while relevance spreads from the seeds, iteration by iteration.",
+    "Personalized PageRank spreads relevance from the seeds along spatial and temporal edges: p ← αr + (1−α)Pᵀp with α = 0.5, 10 iterations. Colour and size follow relevance (log scale)."],
+  ["extract", "Extract", "The regions taken in order of relevance until the retrieval budget is used up.",
+    "Nodes are taken in order of PPR relevance until the retrieval node or token budget is exhausted (orange). Nodes whose frame is already in the native memory (Middle or Short) are excluded (green): that frame reaches the payload without PPR."],
+  ["consolidate", "Consolidate", "One representative per redundant stretch of a trajectory; the regions it covers are dropped.",
+    "Trajectory-level consolidation keeps one representative per redundant trajectory segment: a node covers the retrieved nodes of its trajectory with temporal path affinity C(i, j) ≥ τ<sub>con</sub>. Lines join covered nodes (light) to their representative."],
+  ["payload", "Payload", "What SAM 3's frozen memory attention reads at this frame: its recent frames, the retrieved regions and the Anchors.",
+    "What the frozen memory attention reads: the native recency memory (green: conditioning, Middle and Short frames), the Graph-LT regions retrieved through PPR (orange) and the Anchor summaries (blue diamonds), plus object pointers."],
 ];
 const RORDER = RSTEPS.map((s) => s[0]);
 const MSTEPS = [
-  ["before", "Before", "The graph right after the new frame was inserted, coloured by retrieval utility when management scored it (darker = more useful)."],
-  ["orphan", "Temporal validation", "Nodes that leave the protected interval of the latest 7 observations without any temporal link are removed, whatever the budget."],
-  ["redundancy", "Redundancy compaction", "Consecutive units of a trajectory with path affinity above τ<sub>cmp</sub> form a redundant segment; only its highest-utility unit is kept."],
-  ["capacity", "Utility eviction", "If live nodes exceed the trigger, low-utility storage units are removed from the oldest end of each trajectory until the target is met. Each evicted prefix is summarised into its trajectory's Anchor (blue diamonds)."],
-  ["downsample", "BG downsampling", "If tokens still exceed the token budget, lower-utility background regions lose tokens (they shrink) but keep their graph identity."],
-  ["after", "After", "The rebuilt graph. Removed nodes are gone; edges added while repairing the graph are highlighted."],
+  ["before", "Before", "The graph right after the new frame was inserted, coloured by retrieval utility (darker = more useful).",
+    "The graph right after the new frame was inserted, coloured by retrieval utility when management scored it (darker = more useful)."],
+  ["orphan", "Temporal validation", "Temporal validation: nodes that never got a temporal link are removed (red).",
+    "Nodes that leave the protected interval of the latest 7 observations without any temporal link are removed, whatever the budget."],
+  ["redundancy", "Redundancy compaction", "Redundancy compaction: of each run of near-identical trajectory units, only the most useful one stays.",
+    "Consecutive units of a trajectory with path affinity above τ<sub>cmp</sub> form a redundant segment; only its highest-utility unit is kept."],
+  ["capacity", "Utility eviction", "Utility eviction: over budget, the least useful oldest units are removed (red) and summarised into an Anchor.",
+    "If live nodes exceed the trigger, low-utility storage units are removed from the oldest end of each trajectory until the target is met. Each evicted prefix is summarised into its trajectory's Anchor (blue diamonds)."],
+  ["downsample", "BG downsampling", "Background downsampling: less useful background regions lose tokens but stay in the graph.",
+    "If tokens still exceed the token budget, lower-utility background regions lose tokens (they shrink) but keep their graph identity."],
+  ["after", "After", "The graph after management; edges added while repairing it are highlighted.",
+    "The rebuilt graph. Removed nodes are gone; edges added while repairing the graph are highlighted."],
 ];
 const MORDER = MSTEPS.map((s) => s[0]);
 const STAGES = [["insert", "Insert"], ["manage", "Manage"], ["partition", "Partition"], ["retrieve", "Retrieve"]];
@@ -246,10 +260,11 @@ async function boot() {
   await Promise.all([ensureDet(S.t), loadRegions(chunkOf(S.t))]);
   buildUI();
   try {
-    const { createView } = await import("./view3d.js?v=202612192000");
+    const { createView } = await import("./view3d.js?v=202612201200");
     view = createView($(".sgm-3d-host"), {
       index: IDX, atlasUrl: vurl(IMG + "atlas.jpg"), reducedMotion: reduce,
       onHover: (h, x, y) => hover3d(h, x, y), onPick: (h, e) => pick3d(h, e), margins: overlayMargins,
+      onWheelPass: wheelHint, onUserMove: () => hideStart(false),
     });
     view.setRun(R);
     view.setSpeed(rate());
@@ -271,7 +286,17 @@ async function boot() {
   syncBeats();
   update(true);
   if (viewOK) view.resetView(...fitRange());
-  if (location.hash === "#sgm-tour") startTour();
+  // "Guided tour" links anywhere on the page ([data-sgm-tour]) and #tour: the bootstrap in index.html brings the app
+  // into view, sets MEMOIR_SGM_TOUR (it may run before this module) and sends memoir:sgm-tour
+  addEventListener("memoir:sgm-tour", () => takeTourRequest());
+  if (window.MEMOIR_SGM_TOUR || location.hash === "#sgm-tour" || location.hash === "#tour") { takeTourRequest(); return; }
+  await prepTour();
+  offerTour();
+}
+function takeTourRequest() {
+  window.MEMOIR_SGM_TOUR = false;
+  if (T.on) stopTour();
+  startTour(true);
 }
 // the 3D camera frames these planes (and the Anchor bank) until the user moves the camera
 function fitRange() {
@@ -328,17 +353,25 @@ function buildUI() {
     `<button type="button" data-k="${k}" aria-pressed="${k === S.level}" class="${k === S.level ? "on" : ""}">${v.name}</button>`).join("");
   segLevel.addEventListener("click", (e) => {
     const b = e.target.closest("button"); if (!b) return;
+    userTook();
     setLevel(b.dataset.k);
-    b.scrollIntoView({ block: "nearest", inline: "nearest" });
   });
   arrowNav(segLevel);
+  // phones: the five views in a native select (all reachable, one row); the buttons above are hidden there
+  const lsel = document.createElement("select");
+  lsel.className = "sgm-levsel";
+  lsel.setAttribute("aria-label", "View");
+  lsel.innerHTML = Object.entries(LEVELS).map(([k, v]) => `<option value="${k}">View: ${v.name}</option>`).join("");
+  lsel.value = S.level;
+  lsel.addEventListener("change", () => { userTook(); setLevel(lsel.value); });
+  $(".sgm-levwrap").appendChild(lsel);
   const sc = $(".sgm-scrub");
   sc.max = IDX.num_frames - 1;
   sc.value = S.t;
-  sc.addEventListener("input", () => { setPlaying(false); setT(+sc.value); });
-  $(".sgm-play").addEventListener("click", () => setPlaying(!S.playing));
-  $(".sgm-back").addEventListener("click", () => { setPlaying(false); stepBy(-1); });
-  $(".sgm-fwd").addEventListener("click", () => { setPlaying(false); stepBy(1); });
+  sc.addEventListener("input", () => { userTook(); setPlaying(false); setT(+sc.value); });
+  $(".sgm-play").addEventListener("click", () => { userTook(); setPlaying(!S.playing); });
+  $(".sgm-back").addEventListener("click", () => { userTook(); setPlaying(false); stepBy(-1); });
+  $(".sgm-fwd").addEventListener("click", () => { userTook(); setPlaying(false); stepBy(1); });
   const sp = $(".sgm-speed");
   sp.innerHTML = SPEEDS.map((x) => `<option value="${x}" ${x === S.speed ? "selected" : ""}>${x}×</option>`).join("");
   sp.addEventListener("change", () => { S.speed = +sp.value; if (viewOK && view) view.setSpeed(rate()); if (S.playing) schedule(); });
@@ -384,9 +417,10 @@ function buildUI() {
   for (const box of [$(".sgm-jumps"), jpop]) box.addEventListener("click", (e) => {
     const b = e.target.closest("button[data-k]"); if (!b) return;
     if (box === jpop) { jmenu(false); jbtn.focus(); }
+    userTook();
     jump(b.dataset.k);
   });
-  addEventListener("memoir:sgm-jump", (e) => { if (R.J.jumps[e.detail] != null) { stopTour(); jump(e.detail); } });   // from "Video results"
+  addEventListener("memoir:sgm-jump", (e) => { if (R.J.jumps[e.detail] != null) { stopTour(); hideStart(false); jump(e.detail); } });   // from "Video results"
   const at = (f) => `calc(9px + (100% - 18px) * ${(f / n1).toFixed(5)})`;
   $(".sgm-marks").innerHTML = (R.J.absent || []).map(([a, b]) =>
     `<i class="gap" style="left:${at(a)};width:calc((100% - 18px) * ${((b - a + 1) / n1).toFixed(5)})" title="target out of view, frames ${a}–${b}"></i>`).join("") +
@@ -420,25 +454,51 @@ function buildUI() {
   arrowNav(ctl);
   info.addEventListener("input", (e) => {
     if (!e.target.classList.contains("sgm-iter")) return;
+    userTook();
     setPlaying(false); stopPpr(); S.it = +e.target.value; syncBeats(); update(false, true);
   });
   // 2D canvas hover
   const cv = $(".sgm-canvas");
   cv.addEventListener("pointermove", (e) => hover2d(e));
   cv.addEventListener("pointerleave", () => { hideTip(); if (viewOK && view) view.highlight(-1); });
+  cv.addEventListener("click", (e) => {        // a region tile: show its frame (pinned) in the panel
+    const i = tileAt(e);
+    if (i < 0) return;
+    S.pin = R.nFrame[i];
+    hideTip();
+    update();
+  });
   new ResizeObserver(() => draw2d()).observe($(".sgm-side"));
-  // tour
-  $(".sgm-tourbtn").addEventListener("click", () => (T.on ? stopTour() : startTour()));
+  // tour: the toolbar button, the start prompt over the 3D view, the caption card
+  $(".sgm-tourbtn").addEventListener("click", () => (T.on ? stopTour(true) : startTour()));
+  $(".sgm-startgo").addEventListener("click", () => startTour());
+  $(".sgm-startskip").addEventListener("click", () => { hideStart(true); $(".sgm-tourbtn").focus({ preventScroll: true }); });
   $(".sgm-tprev").addEventListener("click", () => tourGo(T.i - 1));
-  $(".sgm-tnext").addEventListener("click", () => (T.i >= T.beats.length - 1 ? stopTour() : tourGo(T.i + 1)));
+  $(".sgm-tnext").addEventListener("click", () => (T.paused ? tourGo(T.i) : T.i >= T.beats.length - 1 ? stopTour(true) : tourGo(T.i + 1)));
   $(".sgm-texit").addEventListener("click", () => stopTour(true));
-  // any other control used during the tour pauses its auto-advance (orbiting the 3D view does not)
-  $(".sgm-app").addEventListener("pointerdown", (e) => {
-    if (T.on && !e.target.closest(".sgm-tour, .sgm-tourbtn, canvas.sgm-gl, .sgm-keybtn, .sgm-tabs, .sgm-more")) tourHold();
-  }, true);
+  // the start prompt goes away at the first use of the app; a finger scrolling the page over it is no use of it
+  $(".sgm-app").addEventListener("pointerdown", (e) => { if (e.pointerType !== "touch" && !e.target.closest(".sgm-start")) hideStart(false); }, true);
+  $(".sgm-app").addEventListener("click", (e) => { if (!e.target.closest(".sgm-start")) hideStart(false); }, true);
   $(".sgm-app").addEventListener("keydown", (e) => {
-    if (T.on && e.key !== "Escape" && e.key !== "Tab" && !e.target.closest(".sgm-tour")) tourHold();
+    if (e.key !== "Tab" && e.key !== "Shift" && !e.target.closest(".sgm-start")) hideStart(false);
   }, true);
+  // phones: the tour card sits under the 3D view (attached), not over it
+  const phoneQ = matchMedia("(max-width: 640px)");
+  const placeTour = () => {
+    const tour = $(".sgm-tour"), d3 = $(".sgm-3d");
+    if (phoneQ.matches) { if (tour.parentElement === d3) d3.after(tour); }
+    else if (tour.parentElement !== d3) d3.appendChild(tour);
+    if (T.on) fitTourText();
+  };
+  phoneQ.addEventListener ? phoneQ.addEventListener("change", placeTour) : phoneQ.addListener(placeTour);
+  placeTour();
+  let tw = 0;
+  new ResizeObserver(() => { const w = $(".sgm-tour").clientWidth; if (T.on && w && w !== tw) { tw = w; fitTourText(); } }).observe($(".sgm-tour"));
+  // touch screens: one finger scrolls the page, two fingers turn and zoom (view3d.js)
+  if (matchMedia("(hover: none) and (pointer: coarse)").matches) {
+    root.classList.add("sgm-touch");
+    $(".sgm-hint").textContent = TOUCH_HINT;
+  }
   // scrolling to #sgm-viz (hero button, cross-links) lands on the app, not on the section heading
   const lead = () => root.style.setProperty("--sgm-lead", Math.max(0, $(".sgm-app").getBoundingClientRect().top - root.getBoundingClientRect().top - 8) + "px");
   lead();
@@ -446,7 +506,8 @@ function buildUI() {
 }
 function onCtl(e) {                 // stage / step / detail buttons of the side panel
   const b = e.target.closest("button");
-  if (!b || b.disabled) return;
+  if (!b || b.disabled || b.closest(".sgm-detail") && b.dataset.k === S.detail) return;
+  userTook();
   const grp = b.parentElement;
   if (grp.classList.contains("sgm-steps") && grp.classList.contains("r")) {
     setPlaying(false);
@@ -483,6 +544,11 @@ function fitCaption() {             // show "more" only when the one-line captio
   if (cap.classList.contains("open")) { more.hidden = false; return; }
   more.hidden = !(cap.scrollWidth > cap.clientWidth + 1);
 }
+function markLevel(k) {
+  markSeg($(".sgm-levels"), k);
+  const sel = $(".sgm-levsel");
+  if (sel && sel.value !== k) sel.value = k;
+}
 function markSeg(seg, k) {
   $$("button", seg).forEach((b) => { const on = b.dataset.k === k; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
 }
@@ -502,7 +568,7 @@ function setLevel(k) {
   setPlaying(false);
   S.level = k;
   S.pin = null;
-  markSeg($(".sgm-levels"), k);
+  markLevel(k);
   stopFgal(); stopPpr();
   if (k === "retrieval") { S.rstep = "payload"; S.it = 10; }
   if (k === "management") { const m = mgAt(S.t); S.mstep = m && mgCats(m).capacity.length ? "capacity" : "before"; }
@@ -681,56 +747,85 @@ function playAllSteps() {           // retrieval: the whole sequence of this fra
 
 // ------------------------------------------------------------------------------------------- guided tour
 // A short story of the paper told with this run: each beat sets the state machine (level, frame, stage, step),
-// plays what it shows, then waits for reading time and moves on. The caption box lies over the 3D view (no page
-// height). Using any other control holds the tour where it is; Next carries on, Esc or ✕ ends it.
-const T = { on: false, i: 0, beats: [], tok: 0, timer: 0, auto: true };
+// plays what it shows, then waits for reading time and moves on. The caption card lies over the 3D view (phones:
+// right under it). Its text box has one fixed height for all beats, so Back / Next never move. Changing what the app
+// shows (view, frame, step, playback) pauses the tour: the card then says so and offers Resume, never a stale beat.
+// Scrolling the app out of view only stops the auto-advance. Esc or ✕ ends the tour.
+const T = { on: false, i: 0, beats: [], tok: 0, timer: 0, auto: true, paused: false, ready: null };
+const TOUR_KEY = "memoir-sgm-tour";          // "done" or "skipped": the start prompt is not offered again
+const store = {
+  get() { try { return localStorage.getItem(TOUR_KEY); } catch (e) { return null; } },
+  set(v) { try { localStorage.setItem(TOUR_KEY, v); } catch (e) { /* private mode */ } },
+};
+const touchUI = () => root.classList.contains("sgm-touch");
+const TOUCH_HINT = "Two fingers to turn · pinch to zoom";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function waitFor(cond, tok, max = 30000) {
   const t0 = performance.now();
   while (T.tok === tok && !cond() && performance.now() - t0 < max) await sleep(120);
 }
-async function tourSet(o) {         // jump straight to a state (no beat playback)
+async function tourSet(o) {         // jump straight to a state (no beat playback); nothing changes once the beat is over
+  const tok = T.tok;
   setPlaying(false); stopFgal(); stopPpr();
+  await ensureDet(o.t ?? S.t);
+  if (T.tok !== tok) return;
   S.pin = null;
-  if (o.level && o.level !== S.level) { S.level = o.level; markSeg($(".sgm-levels"), o.level); }
+  if (o.level && o.level !== S.level) { S.level = o.level; markLevel(o.level); }
   if (o.t != null && o.t !== S.t) { S.t = o.t; $(".sgm-scrub").value = o.t; }
-  await ensureDet(S.t);
   for (const k of ["stage", "ins", "rstep", "mstep", "it", "detail"]) if (o[k] != null) S[k] = o[k];
   syncBeats();
   update();
 }
-function tourBeats() {
-  const J = R.J.jumps, fps = IDX.fps;
+// reading time of a beat: as set at the default speed, shorter at higher speeds, longer at lower ones
+const readMs = (len) => Math.max(2400, Math.min(9000, Math.max(3800, len * 55)) * 4 / Math.min(8, Math.max(2, rate())));
+function tourFrames() {
+  const J = R.J.jumps;
   const leave = J.target_leaves, back = J.target_returns;
   const gap = (R.J.absent || []).find(([a]) => a === leave) || [leave, back - 1];
   let tA = 150;                     // a frame well before the exit at which a frame enters the graph
   while (tA < leave - 1 && !R.frames[tA].ins.length) tA++;
   const tC = Math.round((leave + back) / 20) * 10;   // the middle of the absence
+  return { leave, back, gap, tA, tC, md: J.most_deletions };
+}
+// every beat's text needs the details of a few frames: loaded before the tour is offered or started
+function prepTour() {
+  if (!T.ready) {
+    const F = tourFrames();
+    T.ready = Promise.all([F.tA, F.tC, F.leave, F.back, F.md].filter((t) => t != null).map((t) => ensureDet(t).catch(() => {})));
+  }
+  return T.ready;
+}
+function tourBeats() {
+  const J = R.J.jumps, fps = IDX.fps;
+  const { leave, back, gap, tA, tC } = tourFrames();
   const clip = (window.MEMOIR_CLIPS || []).find((c) => c.inside === "target_returns");
   const mk = clip && clip.marks && clip.marks[0];
   const B = [];
-  const add = (text, run) => B.push({ text, run });
-  add(() => `Frame ${tA}: the dancer is in view. FGAL cuts every tracked frame into regions; this one into ${IDX.frames[tA].n} regions.`,
+  // est(rate): how long the beat's own animation runs at a playback rate (for the duration shown before the tour)
+  const add = (text, run, est) => B.push({ text, run, est: est || (() => 0) });
+  add(() => `Frame ${tA}: the dancer is in view. Feature-guided agglomeration (FGAL) cuts every tracked frame into regions; this one into ${IDX.frames[tA].n} regions.`,
     async (tok) => {
       await tourSet({ level: "pipeline", t: tA, stage: "partition", detail: "detailed" });
+      if (T.tok !== tok) return;
       startFgal(tA, reduce ? 0 : 2600 / rate());
       await waitFor(() => !fgal.running && !fgal.loading, tok);
-    });
-  add(() => { const ins = R.frames[tA].ins; return `When a frame leaves the short FIFO, its regions become graph nodes (SGM), linked by spatial edges and temporal links: frame ${ins[ins.length - 1]} adds ${insCounts(tA).add}.`; },
+    }, (r) => (reduce ? 0 : 2600 / r));
+  add(() => { const ins = R.frames[tA].ins; return `When a frame leaves the Short FIFO (the few most recent frames SAM 3 keeps whole), its regions become nodes of the Structured Graph Memory (SGM), linked by spatial edges and temporal links: frame ${ins[ins.length - 1]} adds ${insCounts(tA).add}.`; },
     async (tok) => {
       await tourSet({ level: "pipeline", t: tA, stage: "insert", ins: "before" });
       await sleep(reduce ? 0 : 1600 / Math.min(2, rate()));
       if (T.tok === tok) await tourSet({ stage: "insert", ins: "after" });
-    });
+    }, (r) => (reduce ? 0 : 1600 / Math.min(2, r)));
   add(() => `Frame ${leave}: she leaves the view, for about ${Math.round((gap[1] - gap[0] + 1) / fps)} s (frames ${gap[0]}–${gap[1]}).`,
     async (tok) => {
       if (reduce) { await tourSet({ level: "growth", t: leave }); return; }
       await tourSet({ level: "growth", t: Math.max(0, leave - 14) });
+      if (T.tok !== tok) return;
       P.until = leave;
       setPlaying(true);
       P.until = leave;
       await waitFor(() => !S.playing, tok);
-    });
+    }, (r) => (reduce ? 0 : (14 * 170) / r));
   add(() => {
     const w = sam3Window(tC).filter((f) => f > 0 && f < tC - 1);
     return w.length ? `Frame ${tC}, still away. SAM 3's own memory (green) holds frame 0, her exit (frames ${spans(w)}) and frame ${tC - 1}.`
@@ -745,67 +840,169 @@ function tourBeats() {
   add(() => {
     const m = mgAt(J.most_deletions), c = m && mgCats(m);
     const tail = c && c.anchorOf.size ? ` At frame ${J.most_deletions}, ${c.anchorOf.size} evicted nodes go into ${Object.keys(m.anchor).length} Anchors (blue).` : "";
-    return `BAM keeps the graph within its node and token budgets: it validates, compacts and evicts low-utility nodes.${tail}`;
+    return `Budget-Aware Graph Memory Management (BAM) keeps the graph within its node and token budgets: it validates, compacts and evicts low-utility nodes.${tail}`;
   }, async () => { await tourSet({ level: "pipeline", t: J.most_deletions, stage: "manage", mstep: "capacity" }); });
   add(() => {
     const rt = det(back).rt, nr = rt && rt.stab ? rt.stab.length : IDX.frames[back].n;
-    return `Frame ${back}: she returns. QCGR starts with Route: ${rt ? rt.uns.length : "the"} of ${nr} query regions are unstable (orange) and go to the graph.`;
+    return `Frame ${back}: she returns. Query-Conditioned Graph Retrieval (QCGR) starts with Route: ${rt ? rt.uns.length : "the"} of ${nr} query regions are unstable (orange: recent frames do not cover them) and go to the graph.`;
   }, async () => { await tourSet({ level: "pipeline", t: back, stage: "retrieve", rstep: "route", detail: "detailed" }); });
-  add(() => `Seeds: the ${(retData(back).ret.ppr || { seeds: [] }).seeds.length} graph nodes that match them best. Personalized PageRank spreads their relevance over the graph.`,
+  add(() => `Seeds: the ${(retData(back).ret.ppr || { seeds: [] }).seeds.length} graph nodes that match them best. Personalized PageRank (PPR) spreads their relevance over the graph.`,
     async (tok) => {
       await tourSet({ level: "pipeline", t: back, stage: "retrieve", rstep: "seeds" });
       await sleep(reduce ? 0 : 2200 / Math.min(2, rate()));
       if (T.tok !== tok) return;
       await tourSet({ rstep: "ppr", it: 10 });
+      if (T.tok !== tok) return;
       startPpr();
       const d = retData(back);
       await waitFor(() => !d || !d.ppr || S.it >= d.ret.ppr.count - 1, tok);
-    });
+    }, (r) => { const d = retData(back); return reduce ? 0 : 2200 / Math.min(2, r) + (d && d.ppr ? d.ret.ppr.count * 420 / r : 0); });
   add(() => { const c = retData(back).ret.cons; return `Extract takes the most relevant nodes; Consolidate keeps one per trajectory segment: ${c.n_emit} regions from ${c.src.length} frames (${c.src[0]}–${c.src[c.src.length - 1]}).`; },
     async (tok) => {
       await tourSet({ level: "pipeline", t: back, stage: "retrieve", rstep: "extract" });
       await sleep(reduce ? 0 : 1800 / Math.min(2, rate()));
       if (T.tok === tok) await tourSet({ rstep: "consolidate" });
-    });
-  add(() => `The Payload, these regions from before she left, is read by the frozen memory attention next to the native frames (green).`,
+    }, (r) => (reduce ? 0 : 1800 / Math.min(2, r)));
+  add(() => `The Payload, these regions from before she left, is read by SAM 3's frozen memory attention next to its recent frames (green).`,
     async () => { await tourSet({ level: "pipeline", t: back, stage: "retrieve", rstep: "payload" }); });
   add(() => (mk ? `Result: SAM 3 alone misses her on return (J ${mk.sam3.toFixed(2)} at frame ${Math.round(mk.t * fps)}); with MEMOIR she is found (J ${mk.memoir.toFixed(2)}). No training: SAM 3 stays frozen.`
     : `Result: SAM 3 alone misses her on return; with MEMOIR she is found. No training: SAM 3 stays frozen.`) + ` <a href="#videos">Watch both ↑</a>`,
     async () => { await tourSet({ level: "pipeline", t: back, stage: "retrieve", rstep: "payload" }); });
   return B;
 }
-function startTour() {
+const beatText = (b) => { try { return b.text(); } catch (e) { return ""; } };
+function tourMinutes() {            // the whole tour at the current speed, rounded to half minutes
+  const r = rate();
+  let ms = 0;
+  for (const b of T.beats) ms += b.est(r) + readMs(beatText(b).replace(/<[^>]+>/g, "").length) + 400;
+  return Math.max(0.5, Math.round(ms / 30000) / 2);
+}
+// the start prompt over the 3D view: until the visitor uses the app, unless the tour was finished or skipped before
+let used = false;
+function offerTour() {
+  const st = $(".sgm-start");
+  if (!st || used || T.on || store.get()) return;
+  T.beats = tourBeats();
+  const m = tourMinutes(), F = tourFrames();
+  $(".sgm-startmin", st).textContent = `~${String(m).replace(".5", "½")} min`;
+  $(".sgm-startgo", st).setAttribute("aria-label", `Guided tour, about ${m} minutes`);
+  $(".sgm-startsub", st).textContent = `${T.beats.length} short steps through this run: how MEMOIR finds the dancer again after ${Math.round((F.gap[1] - F.gap[0] + 1) / IDX.fps)} s out of view.`;
+  st.hidden = false;
+}
+function hideStart(remember) {
+  used = true;
+  const st = $(".sgm-start");
+  if (st && !st.hidden) { st.hidden = true; if (remember) store.set("skipped"); }
+}
+function wheelHint() {              // the wheel scrolled the page past the 3D view: say how to zoom
+  const h = $(".sgm-hint");
+  if (!h || touchUI()) return;
+  if (!h._txt) h._txt = h.textContent;
+  h.textContent = "Click the view first (or hold Ctrl) to zoom with the wheel";
+  h.classList.add("nudge");
+  clearTimeout(h._t);
+  h._t = setTimeout(() => { h.textContent = h._txt; h.classList.remove("nudge"); }, 2600);
+}
+// the card's text box: as tall as the longest beat at the card's current width
+function fitTourText() {
+  const txt = $(".sgm-tourtxt");
+  if (!T.beats.length || !txt.clientWidth) return;
+  const keep = txt.innerHTML;
+  txt.style.height = "auto";
+  let mx = 0;
+  for (const h of [...T.beats.map(beatText), pausedText()]) { txt.innerHTML = h; mx = Math.max(mx, txt.scrollHeight); }
+  txt.innerHTML = keep;
+  txt.style.height = mx + "px";
+}
+const pausedText = () => `Tour paused while you explore. <b>Resume</b> goes back to step ${T.i + 1} of ${T.beats.length}; ✕ ends the tour.`;
+function setWait(on) {              // no auto-advance (reduced motion, or held): say how to go on
+  $(".sgm-tourwait").textContent = on ? `${touchUI() ? "Tap" : "Click"} Next to continue` : "";
+}
+async function startTour(land) {
   if (!R) return;
+  hideStart(false);
   T.on = true;
+  T.paused = false;
   T.beats = tourBeats();
   root.classList.add("sgm-touring");
   $(".sgm-tour").hidden = false;
   $(".sgm-tourbtn").setAttribute("aria-pressed", "true");
+  $(".sgm-tourtxt").innerHTML = "";
+  const tok = ++T.tok;
+  await prepTour();
+  if (!T.on || T.tok !== tok) return;
+  T.beats = tourBeats();            // with every frame's details at hand
+  fitTourText();
   if (viewOK) view.resetView(...fitRange());
   tourGo(0);
+  revealTour(land);
+}
+// show the 3D view and the card (with its Next button) whole: phones scroll; a landing from a link waits for its scroll
+function settleScroll() {
+  return new Promise((res) => {
+    let last = scrollY, still = 0;
+    const t0 = performance.now();
+    const tick = () => {
+      if (Math.abs(scrollY - last) < 1) still++; else still = 0;
+      last = scrollY;
+      if (still >= 3 || performance.now() - t0 > 2000) res(); else setTimeout(tick, 60);
+    };
+    setTimeout(tick, 60);
+  });
+}
+async function revealTour(land) {
+  if (land) await settleScroll();
+  await sleep(0);
+  if (!T.on) return;
+  const phone = $(".sgm-tour").parentElement !== $(".sgm-3d"), vh = innerHeight, m = 8;
+  const span = (a, b) => [$(a).getBoundingClientRect().top, $(b).getBoundingClientRect().bottom];
+  let [t0, b0] = phone ? span(".sgm-top", ".sgm-tour") : span(".sgm-app", ".sgm-transport");
+  if (b0 - t0 > vh - 2 * m) [t0, b0] = phone ? span(".sgm-3d", ".sgm-tour") : span(".sgm-3d", ".sgm-3d");
+  let dy = 0;
+  if (t0 < m) dy = t0 - m;
+  else if (b0 > vh - m) dy = Math.min(b0 - (vh - m), t0 - m);
+  if (Math.abs(dy) > 2) scrollBy({ top: dy, behavior: reduce ? "auto" : "smooth" });
 }
 function stopTour(user) {
   if (!T.on) return;
   T.on = false;
+  T.paused = false;
   T.tok++;
   clearTimeout(T.timer);
   setPlaying(false); stopPpr();
   root.classList.remove("sgm-touring", "sgm-tour-held");
   $(".sgm-tour").hidden = true;
   $(".sgm-tourbtn").setAttribute("aria-pressed", "false");
-  if (user) $(".sgm-tourbtn").focus({ preventScroll: true });
+  if (user) { store.set("done"); $(".sgm-tourbtn").focus({ preventScroll: true }); }
   if (viewOK) view.renderOnce();
 }
-function tourHold() {               // another control was used: stay on this beat
+function tourHold() {               // the app left the screen: stay on this beat
   if (!T.on || !T.auto) return;
   T.auto = false;
   clearTimeout(T.timer);
   root.classList.add("sgm-tour-held");
+  if (!T.paused && T.i < T.beats.length - 1) setWait(true);
+}
+function userTook() {               // the visitor changed what the app shows
+  hideStart(false);
+  if (!T.on || T.paused) return;
+  T.paused = true;
+  T.tok++;
+  T.auto = false;
+  clearTimeout(T.timer);
+  P.until = -1;
+  root.classList.add("sgm-tour-held");
+  const txt = $(".sgm-tourtxt");
+  txt.classList.remove("busy");
+  txt.innerHTML = pausedText();
+  $(".sgm-tnext").textContent = "Resume ›";
+  setWait(false);
 }
 async function tourGo(i) {
   if (!T.on) return;
   i = Math.max(0, Math.min(T.beats.length - 1, i));
   T.i = i;
+  T.paused = false;
   const tok = ++T.tok;
   T.auto = !reduce;
   clearTimeout(T.timer);
@@ -813,7 +1010,8 @@ async function tourGo(i) {
   const bar = $(".sgm-tourbar");
   bar.style.transition = "none"; bar.style.transform = "scaleX(0)";
   const b = T.beats[i], last = i === T.beats.length - 1;
-  $(".sgm-tourcnt").textContent = `${i + 1} / ${T.beats.length}`;
+  $(".sgm-tourcnt b").textContent = `${i + 1} / ${T.beats.length}`;
+  setWait(false);
   $(".sgm-tprev").disabled = i === 0;
   $(".sgm-tnext").textContent = last ? "Done" : "Next ›";
   const txt = $(".sgm-tourtxt");
@@ -827,9 +1025,9 @@ async function tourGo(i) {
   glossify(txt);
   txt.classList.remove("busy");
   await run;
-  if (T.tok !== tok || !T.auto || last) return;
-  // reading time: as set at the default speed, shorter at higher speeds, longer at lower ones
-  const ms = Math.max(2400, Math.min(9000, Math.max(3800, txt.textContent.length * 55)) * 4 / Math.min(8, Math.max(2, rate())));
+  if (T.tok !== tok || last) return;
+  if (!T.auto) { setWait(true); return; }
+  const ms = readMs(txt.textContent.length);
   void bar.offsetWidth;
   bar.style.transition = `transform ${ms}ms linear`; bar.style.transform = "scaleX(1)";
   T.timer = setTimeout(() => { if (T.tok === tok && T.auto) tourGo(i + 1); }, ms);
@@ -1326,13 +1524,15 @@ function renderInfo(v) {
   // the side panel: the stepper of the current level (.sgm-ctl, never scrolls away) and its text (.sgm-info)
   let c = "", h = "";
   if (lv === "pipeline") { c = pipelineCtl(); h = pipelineInfo(v); }
-  else if (lv === "growth") h = insertText(t) + `<p class="note">Frame <b>${t}</b> is being tracked. A frame enters the graph only when it leaves the Short FIFO, so graph frames lag the tracked frame. Hover a node for its region; click a plane or node to show that frame in the frame panel.</p>` + sam3Note(t);
+  else if (lv === "growth") h = insertText(t) + `<p class="note">Graph frames lag the tracked frame by the length of the Short FIFO. Hover a node for its region; click a plane or node to show that frame in the frame panel.</p>` + sam3Note(t);
   else if (lv === "partition") h = partitionInfo(v.focus, true);
   else if (lv === "retrieval") { c = retrievalCtl(t, false); h = retrievalInfo(t, false); }
   else { c = managementCtl(t, false); h = managementInfo(t, false); }
   const fa = document.activeElement, refocus = fa && fa.tagName === "BUTTON" && fa.dataset.k && ctl.contains(fa) ? [fa.parentElement.className, fa.dataset.k] : null;
   if (ctl._h !== c) { ctl.innerHTML = c; ctl._h = c; }
   ctl.hidden = !c;
+  const note = $(".sgm-stepnote"), nh = stepNote(v);
+  if (note._h !== nh) { note.innerHTML = nh; note._h = nh; glossify(note); }
   if (refocus) { const g = [...ctl.querySelectorAll("button")].find((b) => b.parentElement.className === refocus[0] && b.dataset.k === refocus[1]); if (g) g.focus(); }
   box.innerHTML = h;
   glossify(box);
@@ -1354,11 +1554,27 @@ function insCounts(t) {            // nodes added by the insert and removed by t
   if (ev) for (let i = 0; i < R.N; i++) { if (R.birth[i] >= ev[0] && R.birth[i] < ev[1]) add++; if (R.death[i] >= ev[0] && R.death[i] < ev[1]) rem++; }
   return { add, rem };
 }
-function insertText(t) {
+function insertLine(t) {
   const ins = R.frames[t].ins, { add, rem } = insCounts(t);
-  return `<p class="sgm-now">${ins.length
+  return ins.length
     ? `Frame <b>${ins.join(", ")}</b> leaves the Short FIFO and enters the graph: <b>+${add}</b> nodes${rem ? `, <b>−${rem}</b> removed by management` : ""}.`
-    : t === 0 ? "Frame 0 is the conditioning frame. It enters the graph once the first prediction arrives." : "No frame enters the graph at this step."}</p>`;
+    : t === 0 ? "Frame 0 is the conditioning frame. It enters the graph once the first prediction arrives." : "No frame enters the graph at this step.";
+}
+const insertText = (t) => `<p class="sgm-now">${insertLine(t)}</p>`;
+// one or two lines right above the frame panel: what it shows now (the explanation follows below it)
+function stepNote(v) {
+  const t = S.t, e = eff();
+  if (e === "retrieval") {
+    const D = det(t), d = retData(t);
+    if (!D.ret) return `No retrieval at frame <b>${t}</b>.`;
+    if ((!d || !d.ppr) && S.rstep !== "route" && S.rstep !== "payload") return "Graph retrieval is not active at this frame (the graph is still empty or too young).";
+    return RSTEPS.find((s) => s[0] === S.rstep)[2];
+  }
+  if (e === "management") return mgAt(t) ? MSTEPS.find((s) => s[0] === S.mstep)[2] : `No frame enters the graph at tracking frame <b>${t}</b>, so there is nothing to manage.`;
+  if (e === "insert") return insertLine(t);
+  if (e === "qpart") return `FGAL splits frame <b>${t}</b> into <b>${IDX.frames[t].n}</b> regions: the query regions of this step.`;
+  if (e === "partition") return `FGAL splits frame <b>${v.focus}</b> into <b>${IDX.frames[v.focus].n}</b> regions; each becomes one graph node.`;
+  return `Frame <b>${t}</b> is being tracked; a frame enters the graph once it leaves the Short FIFO.`;
 }
 function partitionInfo(f, replay) {
   const P0 = IDX.frames[f];
@@ -1388,7 +1604,7 @@ function retrievalCtl(t, compact) {
 function retrievalInfo(t, compact) {
   const d = retData(t);
   const off = !d || !d.ppr;
-  let h = `<p class="note sgm-steptext">${RSTEPS.find((s) => s[0] === S.rstep)[2]}</p>`;
+  let h = `<p class="note sgm-steptext">${RSTEPS.find((s) => s[0] === S.rstep)[3]}</p>`;
   if (S.rstep === "route" || !compact) h += routeKV(t);
   if (off) h += `<p class="note">${det(t).ret ? "Graph-LT retrieval is not active at this frame (the graph is still empty or too young)." : "No retrieval at this frame."}</p>`;
   else h += retrievalDetail(d, t, compact);
@@ -1404,7 +1620,7 @@ function managementInfo(t, compact) {
   const m = mgAt(t);
   if (!m) return `<p class="note">No frame enters the graph at tracking frame ${t}, so there is no management step.</p>`;
   const cat = mgCats(m);
-  let h = `<p class="note sgm-steptext">${MSTEPS.find((s) => s[0] === S.mstep)[2]}</p>`;
+  let h = `<p class="note sgm-steptext">${MSTEPS.find((s) => s[0] === S.mstep)[3]}</p>`;
   h += mgDetail(m, cat);
   return h;
 }
@@ -1415,7 +1631,8 @@ function pipelineCtl() {
   let h = `<div class="sgm-phead"><div class="sgm-stages" role="group" aria-label="Stage">` + STAGES.map(([k, name], i) =>
     `<button type="button" data-k="${k}" class="${k === cur ? "on" : order.indexOf(k) < order.indexOf(cur) ? "done" : ""}" aria-pressed="${k === cur}" ${has[k] && P.beats.some((b) => b.set && b.set.stage === k) ? "" : "disabled"}><span class="n">${i + 1}</span>${name}</button>`).join("") +
     `</div><div class="seg sgm-detail" role="group" aria-label="Detail">` + [["brief", "Brief"], ["detailed", "Detailed"]].map(([k, n]) =>
-    `<button type="button" data-k="${k}" class="${k === S.detail ? "on" : ""}" aria-pressed="${k === S.detail}">${n}</button>`).join("") + `</div></div>`;
+    `<button type="button" data-k="${k}" class="${k === S.detail ? "on" : ""}" aria-pressed="${k === S.detail}" aria-describedby="sgm-dhint">${n}</button>`).join("") +
+    `</div><span class="sgm-dhint" id="sgm-dhint">${S.detail === "brief" ? "Brief: one step per stage" : "Detailed: every sub-step of each stage"}</span></div>`;
   if (cur === "manage") h += managementCtl(t, true);
   else if (cur === "retrieve") h += retrievalCtl(t, true);
   return h;
@@ -1424,7 +1641,6 @@ function pipelineInfo(v) {
   const t = S.t, cur = S.stage;
   let h = "";
   if (cur === "insert") {
-    h += insertText(t);
     const ins = R.frames[t].ins;
     if (ins.length) h += `<p class="note">${S.ins === "before" ? `Frame ${ins[ins.length - 1]} (green) is the oldest frame in the Short FIFO. Before frame ${t} is tracked it leaves the FIFO; its FGAL regions become graph nodes.`
       : `New nodes (enlarged) get spatial edges to their neighbours and temporal links to the matching regions of earlier frames.`}</p>`;
@@ -1434,7 +1650,6 @@ function pipelineInfo(v) {
       : `<p class="sgm-now">The graph is within its budgets: nothing to remove at this step.</p>`;
     h += managementInfo(t, true);
   } else if (cur === "partition") {
-    h += `<p class="sgm-now">FGAL partitions frame <b>${t}</b> into <b>${IDX.frames[t].n}</b> regions.</p>`;
     h += `<div class="sgm-fgal"><div class="sgm-prog" aria-hidden="true"><i></i></div><span class="sgm-phase"></span></div>`;
     h += `<p class="note">The query regions route this frame's retrieval; the same partition is reused when frame ${t} is admitted to the graph${R.insT[t] >= 0 ? ` (at tracking frame ${R.insT[t]})` : ""}.</p>`;
   } else {
@@ -1596,16 +1811,16 @@ const PAL = [0xe0a46c, 0x8fb3d9, 0xa8c98f, 0xd49fb8, 0xc9b27a, 0x93c4bd, 0xb6a3d
 // 2D contexts are rasterised on the CPU: the region outlines are thousands of tiny segments, which a GPU-backed
 // canvas (sharing the GPU with the 3D view) handles far worse
 const ctx2d = (cv) => cv.getContext("2d", { willReadFrequently: true });
-function cvSetup() {
+function cvSetup(full) {            // full: the whole width of the panel (region tiles), else the frame's aspect
   const cv = $(".sgm-canvas"), box = $(".sgm-frame");
   const ar = IDX.hw[0] / IDX.hw[1];                  // height / width
   let maxH = innerWidth <= 640 ? 300 : 320;
   if (innerWidth > 980) {          // desktop: the side panel has the fixed height of the 3D view; leave room for the
-    const sideH = $(".sgm-side").clientHeight;       // frame header, the stepper (up to three rows) and some text
-    if (sideH) maxH = Math.max(150, Math.min(320, sideH - 26 - 104 - 118 - 24));
+    const sideH = $(".sgm-side").clientHeight;       // stepper (up to three rows), the step note (two lines), the
+    if (sideH) maxH = Math.max(150, Math.min(320, sideH - 104 - 42 - 26 - 90 - 30));   // frame header and some text
   }
   let w = box.clientWidth, h = Math.round(w * ar);
-  if (h > maxH) { h = maxH; w = Math.round(h / ar); }
+  if (h > maxH) { h = maxH; if (!full) w = Math.round(h / ar); }
   const dpr = Math.min(2, devicePixelRatio || 1);
   if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
     cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
@@ -1701,7 +1916,21 @@ function header(f, extra) {
   const tab = $("#sgm-tab-frame"), tl = `Frame <b>${f}</b>${S.pin != null ? " <i>pinned</i>" : ""}`;
   if (tab._h !== tl) { tab.innerHTML = tl; tab._h = tl; }
 }
+function headerTiles(html) {
+  const el = $(".sgm-fhead .ttl");
+  if (el._h !== html) { el.innerHTML = html; el._h = html; }
+  $(".sgm-unpin").hidden = true;
+  const tab = $("#sgm-tab-frame"), tl = "Regions";
+  if (tab._h !== tl) { tab.innerHTML = tl; tab._h = tl; }
+}
+const tilesShown = () => {
+  if (eff() !== "retrieval" || S.pin != null) return false;
+  const d = retData(S.t);
+  return !!(d && (stepTiles(S.t) || (S.rstep === "payload" && d.ret.pay)));
+};
 function headerOnly() {           // the frame tab label still follows the frame shown
+  tiles = null;
+  if (tilesShown()) { headerTiles(""); syncFocusPlane(S.t); return; }
   const e = eff();
   const f = (e === "partition" || e === "qpart" || e === "retrieval") && S.pin == null ? (e === "partition" ? focusFrame() : S.t) : curFocus();
   focusNow = f;
@@ -1718,6 +1947,26 @@ function draw2d() {
   if (!R || !IDX || !det(S.t)) return;
   if ($(".sgm-frame").offsetParent === null) { draw2d.key = ""; headerOnly(); return; }   // phones: frame tab not shown
   const t = S.t, e = eff();
+  tiles = null;
+  if (e === "retrieval" && S.pin == null) {
+    const d = retData(t), st = d && stepTiles(t);
+    if (st || (S.rstep === "payload" && d && d.ret.pay)) {
+      const { g, w, h } = cvSetup(true);
+      draw2d.key = "";
+      focusNow = -1;
+      g.clearRect(0, 0, w, h);
+      if (st) {
+        g.fillStyle = "#f6f2ec"; g.fillRect(0, 0, w, h);
+        tiles = drawTiles(g, 8, 8, w - 16, h - 16, st.items);
+        headerTiles(st.head);
+      } else {
+        tiles = drawPayload(g, w, h, d);
+        headerTiles(`<b>Payload</b> <span>· ${fmt(d.ret.pay.keys)} memory keys read at frame ${t}</span>`);
+      }
+      syncFocusPlane(t);
+      return;
+    }
+  }
   const { g, w, h } = cvSetup();
   const key0 = draw2d.key;
   draw2d.key = "";
@@ -1736,7 +1985,7 @@ function draw2d() {
   if (e === "retrieval" && S.pin == null) {
     f = t; focusNow = f;
     const im = frameImg(f), lab0 = labCache.get(t);
-    const key = `r${t}:${S.rstep === "seeds"}:${!!lab0}:${im.complete && im.naturalWidth > 0}:${w}x${h}`;
+    const key = `r${t}:${!!lab0}:${im.complete && im.naturalWidth > 0}:${w}x${h}`;
     if (key0 === key) { draw2d.key = key; syncFocusPlane(f); return; }   // unchanged (e.g. while the PPR iterations play)
     draw2d.key = key;
     drawBase(g, w, h, f, 0.15);
@@ -1836,6 +2085,131 @@ function regionInfo(f) {
 }
 let lastVis = null;
 function curFocus() { return lastVis && lastVis.focus != null ? lastVis.focus : S.pin ?? S.t; }
+
+// ------------------------------------------------------------------------------------------- region tiles
+// Seeds, PPR, Extract, Consolidate and Payload work on graph regions from many earlier frames: the frame panel shows
+// them as tiles, each region cut out of its own frame (as in the node tooltip), ringed in its 3D colour.
+let tiles = null;                   // [[x, y, size, node]] of the tiles drawn in the frame panel (hover / click)
+function tileAt(e) {
+  if (!tiles) return -1;
+  const r = $(".sgm-canvas").getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+  const hit = tiles.find(([tx, ty, s]) => x >= tx && x < tx + s && y >= ty && y < ty + s);
+  return hit ? hit[3] : -1;
+}
+const tileCvs = new Map();
+function tileCanvas(i, P) {
+  const key = i + ":" + P;
+  let c = tileCvs.get(key);
+  if (c && c._done) return c;
+  if (!c) {
+    c = document.createElement("canvas");
+    tileCvs.set(key, c);
+    if (tileCvs.size > 80) tileCvs.delete(tileCvs.keys().next().value);
+  }
+  c._done = paintPatch(c, i, P, Math.min(2, devicePixelRatio || 1))[1];
+  return c;
+}
+function tileGrid(n, W, H, gap) {   // columns / rows / size of the largest square tiles that fit
+  let best = { c: 1, r: n, s: 0 };
+  for (let c = 1; c <= n; c++) {
+    const r = Math.ceil(n / c), s = Math.min((W - gap * (c - 1)) / c, (H - gap * (r - 1)) / r, 112);
+    if (s > best.s) best = { c, r, s };
+  }
+  return best;
+}
+const tinyText = (g, txt, x, y, bg, fg, font, align) => {
+  g.font = font || "700 10px 'Source Sans 3', sans-serif";
+  g.textBaseline = "middle";
+  const w = Math.max(16, g.measureText(txt).width + 8);
+  const x0 = align === "right" ? x - w : x;
+  g.fillStyle = bg; roundRect(g, x0, y, w, 15, 7.5); g.fill();
+  g.fillStyle = fg; g.textAlign = "center"; g.fillText(txt, x0 + w / 2, y + 8);
+};
+const lightHex = (hex) => (((hex >> 16) & 255) * 0.3 + ((hex >> 8) & 255) * 0.59 + (hex & 255) * 0.11) > 165;
+function drawTiles(g, x0, y0, W, H, items) {    // returns the hits; as many tiles as fit at 52 px or more
+  const gap = 6;
+  let n = items.length;
+  while (n > 1 && tileGrid(n, W, H, gap).s < 52) n--;
+  if (!n) return [];
+  const L = tileGrid(n, W, H, gap), s = Math.floor(L.s);
+  const gx = x0 + (W - (L.c * s + (L.c - 1) * gap)) / 2;
+  const hits = [];
+  items.slice(0, n).forEach((it, k) => {
+    const x = Math.round(gx + (k % L.c) * (s + gap)), y = Math.round(y0 + Math.floor(k / L.c) * (s + gap));
+    g.drawImage(tileCanvas(it.i, s), x, y, s, s);
+    g.lineWidth = 3; g.strokeStyle = css(it.ring); roundRect(g, x + 1.5, y + 1.5, s - 3, s - 3, 7); g.stroke();
+    tinyText(g, String(it.badge), x + 4, y + 4, css(it.ring), lightHex(it.ring) ? css(HEX.ink) : "#fff");
+    tinyText(g, it.cap, x + 4, y + s - 19, "rgba(255,255,255,.9)", css(HEX.ink), "600 9.5px 'JetBrains Mono', monospace");
+    hits.push([x, y, s, it.i]);
+  });
+  if (n < items.length) tinyText(g, `+${items.length - n} more`, x0 + W, y0 + H - 15, "rgba(255,255,255,.9)", css(HEX.ink2), "600 10px 'Source Sans 3', sans-serif", "right");
+  return hits;
+}
+const frameSpan = (ids) => { let a = 1e9, b = -1; for (const i of ids) { a = Math.min(a, R.nFrame[i]); b = Math.max(b, R.nFrame[i]); } return a === b ? `frame ${a}` : `frames ${a}–${b}`; };
+// the tiles of the current retrieval step: { items, head } or null (Route shows the query frame itself)
+function stepTiles(t) {
+  const d = retData(t), s = S.rstep;
+  if (!d || !d.ppr || s === "route" || s === "payload") return null;
+  const p = d.ret.ppr, sel = Array.from(d.ppr.sel), own = d.owner;
+  const cap = (i) => `f${R.nFrame[i]}`;
+  if (s === "seeds") return { items: p.seeds.map((i, j) => ({ i, ring: HEX.indigo, badge: j + 1, cap: cap(i) })),
+    head: `<b>Seeds</b> <span>· the ${p.seeds.length} best direct matches, from ${frameSpan(p.seeds)}</span>` };
+  if (s === "ppr") {
+    const it = Math.min(S.it, p.count - 1), { m, vmax } = pprValues(t, it);
+    const top = [...m].sort((a, b) => b[1] - a[1]).slice(0, 12);
+    return { items: top.map(([i, val], j) => ({ i, ring: d.seedSet.has(i) ? HEX.indigo : rampHex(0.35 + 0.65 * logNorm(val, vmax)), badge: j + 1, cap: cap(i) })),
+      head: `<b>PPR</b> <span>· iteration ${it} / ${p.count - 1}: most relevant regions (indigo: seeds)</span>` };
+  }
+  const ex = (j) => own && own[j] === -1;
+  if (s === "extract") {
+    const nEx = sel.filter((_, j) => ex(j)).length;
+    return { items: sel.slice(0, 12).map((i, j) => ({ i, ring: ex(j) ? HEX.green : HEX.orange, badge: j + 1, cap: cap(i) })),
+      head: `<b>Extract</b> <span>· ${sel.length - nEx} taken in order of relevance${nEx ? `, ${nEx} excluded (green: frame already in native memory)` : ""}</span>` };
+  }
+  // consolidate: the representatives, each with the number of retrieved regions it stands for
+  const cover = new Map();
+  sel.forEach((i, j) => { const o = own ? own[j] : i; if (o >= 0) cover.set(o, (cover.get(o) || 0) + 1); });
+  const reps = sel.filter((i, j) => (own ? own[j] === i : true));
+  return { items: reps.slice(0, 12).map((i, j) => ({ i, ring: HEX.orange, badge: j + 1, cap: cover.get(i) > 1 ? `${cap(i)} ×${cover.get(i)}` : cap(i) })),
+    head: `<b>Consolidate</b> <span>· ${reps.length} representatives kept (×n: retrieved regions each one covers)</span>` };
+}
+function drawFrameAt(g, f, x, y, w, h) {
+  const im = hoverImg(f);
+  if (im.complete && im.naturalWidth) g.drawImage(im, x, y, w, h);
+  else { g.fillStyle = "#e3ddd3"; g.fillRect(x, y, w, h); }
+}
+// Payload: the native frames SAM 3 reads (thumbnails), the regions retrieved through PPR (tiles), the Anchor summaries
+function drawPayload(g, w, h, d) {
+  const pay = d.ret.pay, rows = pay.rows, nat = nativeFrames(d);
+  const glt = rows.find((r) => r.role === "graph_lt"), anc = rows.find((r) => r.role === "anchor");
+  g.fillStyle = "#f6f2ec"; g.fillRect(0, 0, w, h);
+  const label = (txts, hex, y) => {       // the longest wording that fits
+    g.font = "600 11px 'Source Sans 3', sans-serif"; g.textAlign = "left"; g.textBaseline = "middle"; g.fillStyle = css(hex);
+    g.fillText(txts.find((x) => g.measureText(x).width <= w - 16) || txts[txts.length - 1], 8, y);
+  };
+  let y = 11;
+  label([`Recent frames, read whole (native memory): ${nat.length}`, `Native memory: ${nat.length} frames`], HEX.greenD, y);
+  y += 10;
+  const ar = IDX.hw[1] / IDX.hw[0];
+  const roomH = glt ? Math.max(48, Math.round(h * 0.3)) : h - y - 40;
+  let th = roomH, tw = th * ar;
+  if (nat.length * (tw + 5) > w - 12) { tw = (w - 12) / nat.length - 5; th = tw / ar; }
+  nat.forEach(([f, role], k) => {
+    const x = 8 + k * (tw + 5);
+    drawFrameAt(g, f, x, y, tw, th);
+    g.lineWidth = 2.5; g.strokeStyle = css(role === "cond" ? HEX.greenD : HEX.green); g.strokeRect(x + 1.25, y + 1.25, tw - 2.5, th - 2.5);
+    if (tw >= 26) tinyText(g, String(f), x + 2, y + th - 17, "rgba(255,255,255,.9)", css(HEX.ink), "600 9px 'JetBrains Mono', monospace");
+  });
+  y += th + 16;
+  let hits = [];
+  if (glt && glt.nodes && glt.nodes.length) {
+    label([`Retrieved through PPR: ${glt.nodes.length} regions from ${glt.frames.length} frames`, `Via PPR: ${glt.nodes.length} regions, ${glt.frames.length} frames`, `Via PPR: ${glt.nodes.length} regions`], HEX.orangeD, y);
+    y += 10;
+    hits = drawTiles(g, 8, y, w - 16, h - y - (anc ? 24 : 6), glt.nodes.map((i, j) => ({ i, ring: HEX.orange, badge: j + 1, cap: `f${R.nFrame[i]}` })));
+  } else label(["No regions retrieved from the graph at this frame", "Nothing retrieved from the graph"], HEX.ink3, y);
+  if (anc) label([`+ ${anc.rows} Anchor summaries (blue diamonds in 3D), ${fmt(anc.ntok)} tokens`, `+ ${anc.rows} Anchor summaries (blue)`, `+ ${anc.rows} Anchors`], HEX.blue, h - 10);
+  return hits;
+}
 
 // ------------------------------------------------------------------------------------------- FGAL replay
 const fgal = { f: -1, codes: null, parent: null, k: 0, running: false, raf: 0, cache: new Map() };
@@ -1953,29 +2327,37 @@ function hoverImg(f) {           // separate from the panel's cache, so sweeping
   if (hovImgs.has(f)) return hovImgs.get(f);
   const im = new Image();
   im.decoding = "async";
-  im.onload = () => { if (tipNode >= 0 && R.nFrame[tipNode] === f && !tip.hidden) drawPatch(tipNode); };
+  im.onload = () => {
+    if (tipNode >= 0 && R.nFrame[tipNode] === f && !tip.hidden) drawPatch(tipNode);
+    if (tiles) draw2d();          // a region tile of the frame panel was waiting for it
+  };
   im.src = vurl(IMG + `f${pad3(f)}.jpg`);
   hovImgs.set(f, im);
-  if (hovImgs.size > 24) hovImgs.delete(hovImgs.keys().next().value);
+  if (hovImgs.size > 48) hovImgs.delete(hovImgs.keys().next().value);
   return im;
 }
-function drawPatch(i) {          // false if the node has no cells (topology-only Anchor carrier)
-  const f = R.nFrame[i], reg = R.nRegion[i];
-  const lab = labels(f);
-  if (!lab) {
-    loadRegions(chunkOf(f)).then(() => { if (tipNode === i && !tip.hidden) showTipPatch(i); }, () => {});
-  }
-  const im = hoverImg(f), imOK = im.complete && im.naturalWidth > 0;
-  const dpr = Math.min(2, devicePixelRatio || 1), P = PATCH;
-  const key = `${i}:${!!lab}:${imOK}:${dpr}`;
+function drawPatch(i) {          // the tooltip's patch; false if the node has no cells (topology-only Anchor carrier)
+  const dpr = Math.min(2, devicePixelRatio || 1);
+  const lab = labels(R.nFrame[i]);
+  if (!lab) loadRegions(chunkOf(R.nFrame[i])).then(() => { if (tipNode === i && !tip.hidden) showTipPatch(i); }, () => {});
+  const im = hoverImg(R.nFrame[i]);
+  const key = `${i}:${!!lab}:${im.complete && im.naturalWidth > 0}:${dpr}`;
   if (patchCv._key === key) return patchCv._ok;
   patchCv._key = key;
-  if (patchCv.width !== P * dpr) { patchCv.width = patchCv.height = pTmp.width = pTmp.height = P * dpr; patchCv.style.width = patchCv.style.height = P + "px"; }
-  const g = ctx2d(patchCv);
+  return (patchCv._ok = paintPatch(patchCv, i, PATCH, dpr)[0]);
+}
+// node i's region cut out of its frame into canvas cv (P css pixels square): [has cells, final (image and map loaded)]
+function paintPatch(cv, i, P, dpr) {
+  const f = R.nFrame[i], reg = R.nRegion[i];
+  const lab = labels(f);
+  const im = hoverImg(f), imOK = im.complete && im.naturalWidth > 0;
+  if (cv.width !== Math.round(P * dpr)) { cv.width = cv.height = Math.round(P * dpr); cv.style.width = cv.style.height = P + "px"; }
+  if (pTmp.width !== cv.width) pTmp.width = pTmp.height = cv.width;
+  const g = ctx2d(cv);
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   g.fillStyle = "#ece7df";
   g.fillRect(0, 0, P, P);
-  if (!lab) return (patchCv._ok = true);       // neutral square until the region map arrives
+  if (!lab) return [true, false];              // neutral square until the region map arrives
   if (!pMaskData) pMaskData = ctx2d(pMask).createImageData(72, 72);
   const md = pMaskData.data;
   let c0 = 72, c1 = -1, r0 = 72, r1 = -1;
@@ -1984,7 +2366,7 @@ function drawPatch(i) {          // false if the node has no cells (topology-onl
     md[c * 4 + 3] = on ? 255 : 0;
     if (on) { const x = c % 72, y = (c / 72) | 0; if (x < c0) c0 = x; if (x > c1) c1 = x; if (y < r0) r0 = y; if (y > r1) r1 = y; }
   }
-  if (c1 < 0) return (patchCv._ok = false);
+  if (c1 < 0) return [false, true];
   ctx2d(pMask).putImageData(pMaskData, 0, 0);
   // context around the box, then the crop scaled to fit the square in the frame's true aspect (grid cells are not square)
   const mx = Math.max(2, Math.round((c1 - c0 + 1) * 0.3)), my = Math.max(2, Math.round((r1 - r0 + 1) * 0.3));
@@ -2019,7 +2401,7 @@ function drawPatch(i) {          // false if the node has no cells (topology-onl
   g.lineCap = "round";
   g.strokeStyle = "rgba(255,255,255,.9)"; g.lineWidth = 2.6; g.stroke();
   g.strokeStyle = css(R.fg0[i] ? HEX.orangeD : HEX.ink); g.lineWidth = 1.2; g.stroke();
-  return (patchCv._ok = true);
+  return [true, imOK];
 }
 function showTipPatch(i) { tip.classList.toggle("has-patch", drawPatch(i)); }
 function nodeTip(i, nb) {
@@ -2093,6 +2475,12 @@ function pick3d(h, e) {
   if (touch && h.kind === "node") showTip(nodeTip(h.i, h.nb), e.clientX, e.clientY, h.i);   // what hover shows
 }
 function hover2d(e) {
+  if (tiles) {                       // region tiles: the node's tooltip, and the node lit in 3D
+    const i = tileAt(e);
+    if (i < 0) { hideTip(); if (viewOK && view) view.highlight(-1); return; }
+    showTip(nodeTip(i, viewOK && view ? view.highlight(i) : null) + `<br><span class="sgm-tipnb">click: show frame ${R.nFrame[i]}</span>`, e.clientX, e.clientY);
+    return;
+  }
   const cv = $(".sgm-canvas"), r = cv.getBoundingClientRect();
   const x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
   if (x < 0 || y < 0 || x >= 1 || y >= 1) { hideTip(); if (viewOK && view) view.highlight(-1); return; }
